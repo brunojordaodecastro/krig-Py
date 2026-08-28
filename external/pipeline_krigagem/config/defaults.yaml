@@ -1,0 +1,82 @@
+project:
+  name: pipeline_krigagem
+  run_name_prefix: kriging
+input:
+  layer: null
+  value_field: null
+  id_field: null
+  crs_override: null
+  drop_null_geometries: true
+preprocessing:
+  target_crs: auto_utm
+  buffer_distance_m: 1500.0
+  grid_resolution_m: 100.0
+  clip_grid_to_buffer: true
+  max_grid_points: 50000
+  mask_strategy: none
+  mask_combine_mode: intersection
+  mask_path: null
+  mask_layer: null
+  municipal_boundaries_path: null
+  municipal_boundaries_layer: null
+  municipal_boundary_code_field: CD_MUN
+  municipality_code_field_in_points: cd_mun
+  municipality_code: null
+diagnostics:
+  min_samples: 30
+  normality_test: shapiro
+  outlier_method: iqr
+  outlier_action: flag
+  iqr_multiplier: 1.5
+  robust_zscore_threshold: 3.5
+variogram:
+  n_lags: 12
+  maxlag: auto
+  estimator: matheron
+  use_nugget: true
+  max_points_for_fit: 3000
+  target_nugget_sill_ratio: null
+  target_nugget_sill_penalty_weight: 0.0
+  nugget_sill_ratio_min: null
+  nugget_sill_ratio_max: null
+  nugget_sill_bounds_penalty_weight: 0.0
+  candidate_models:
+  - spherical
+  - exponential
+  - gaussian
+  - linear
+cross_validation:
+  method: spatial_kfold
+  select_model: false
+  fold_field: cv_fold
+  folds: 5
+  seed: 20260723
+  min_points: 4
+  max_points: 16
+  max_distance: null
+  minimum_coverage_pct: 90.0
+kriging:
+  mode: ordinary
+  min_points: 4
+  max_points: 16
+  max_distance: null
+  block_size: 10000
+  workers: 1
+output:
+  base_dir: runs
+  write_intermediate_layers: true
+  export_prediction_raster: true
+  export_variance_raster: true
+  export_grid_points: true
+  export_grid_values_csv: true
+  max_grid_export_points: 50000
+report:
+  include_figures: true
+  markdown_template: default_report.md.j2
+batch:
+  input_base_dir: data\inputs
+  output_base_dir: runs\batch
+  default_layer: null
+  default_value_field: null
+  default_id_field: null
+  default_crs_override: null

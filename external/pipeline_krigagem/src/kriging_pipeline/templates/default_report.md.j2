@@ -1,0 +1,93 @@
+# Relatorio Metodologico de Krigagem
+
+## Identificacao da execucao
+
+- `run_id`: `{{ run_id }}`
+- camada de entrada: `{{ input_path }}`
+- layer: `{{ layer or "default" }}`
+- variavel: `{{ value_field }}`
+- CRS metrico adotado: `{{ target_crs }}`
+
+## Validacao dos dados
+
+- amostras: `{{ validation.sample_count }}`
+- erros: `{{ validation.errors | length }}`
+- avisos: `{{ validation.warnings | length }}`
+- outliers marcados: `{{ outlier_count }}`
+
+{% if validation.warnings %}
+### Avisos
+
+{% for warning in validation.warnings %}
+- {{ warning }}
+{% endfor %}
+{% endif %}
+
+## Diagnostico estatistico inicial
+
+- contagem valida: `{{ diagnostics.count }}`
+- media: `{{ diagnostics.mean }}`
+- mediana: `{{ diagnostics.median }}`
+- desvio padrao: `{{ diagnostics.std }}`
+- minimo: `{{ diagnostics.min }}`
+- maximo: `{{ diagnostics.max }}`
+- assimetria: `{{ diagnostics.skewness }}`
+
+## Semivariograma e selecao de modelo
+
+- status: `{{ variogram.status }}`
+- modelos candidatos: `{{ variogram.candidate_models | join(", ") }}`
+- melhor modelo: `{{ variogram.best_model }}`
+- nugget: `{{ variogram.best_params.nugget }}`
+- patamar total: `{{ variogram.best_params.sill }}`
+- patamar parcial: `{{ variogram.best_params.sill - variogram.best_params.nugget }}`
+- alcance: `{{ variogram.best_params.range }}`
+- razao nugget/patamar: `{{ variogram.fit_metrics.nugget_sill_ratio }}`
+- alvo nugget/patamar: `{{ variogram.fit_metrics.target_nugget_sill_ratio }}`
+- faixa aceitavel nugget/patamar: `{{ variogram.fit_metrics.nugget_sill_ratio_min }}` a `{{ variogram.fit_metrics.nugget_sill_ratio_max }}`
+- dentro da faixa aceitavel: `{{ variogram.fit_metrics.nugget_sill_ratio_within_bounds }}`
+- penalizacao ao ideal: `{{ variogram.fit_metrics.ideal_penalty }}`
+- penalizacao fora da faixa: `{{ variogram.fit_metrics.bounds_penalty }}`
+- SSE: `{{ variogram.fit_metrics.sse }}`
+- AIC: `{{ variogram.fit_metrics.aic }}`
+
+## Validacao cruzada
+
+- status: `{{ cross_validation.status }}`
+- metodo: `{{ cross_validation.method }}`
+- folds espaciais: `{{ cross_validation.folds }}`
+- semente: `{{ cross_validation.seed }}`
+- modelo recomendado: `{{ cross_validation.best_model }}`
+- cobertura: `{{ cross_validation.coverage_pct }}`
+- MAE: `{{ cross_validation.mae }}`
+- RMSE: `{{ cross_validation.rmse }}`
+- ME: `{{ cross_validation.me }}`
+- RMSSE: `{{ cross_validation.rmsse }}`
+
+## Krigagem ordinaria
+
+- status: `{{ kriging.status }}`
+- pontos estimados: `{{ kriging.estimated_points }}`
+- previsao minima: `{{ kriging.prediction_min }}`
+- previsao maxima: `{{ kriging.prediction_max }}`
+- variancia minima: `{{ kriging.variance_min }}`
+- variancia maxima: `{{ kriging.variance_max }}`
+
+## Artefatos esperados desta execucao
+
+- `inputs/points_metric.gpkg`
+- `interim/points_modeling.gpkg`
+- `interim/convex_hull.gpkg`
+- `interim/buffer_krigagem.gpkg`
+- `outputs/kriging_grid_points.gpkg`
+- `outputs/variogram_experimental.csv`
+- `outputs/variogram_model_ranking.csv`
+- `figures/histograma_variavel.svg`
+- `figures/semivariograma.svg`
+- `manifests/run_manifest.json`
+
+## Exportacoes
+
+{% for key, value in exports.items() %}
+- {{ key }}: `{{ value }}`
+{% endfor %}

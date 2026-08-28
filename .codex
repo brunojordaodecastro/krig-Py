@@ -1,0 +1,300 @@
+﻿# Manual do App de Krigagem em Python
+
+Este arquivo e o contexto oficial do projeto Python para continuar o trabalho em outro chat.
+O app Python fica separado do app R e deve ser tratado como projeto proprio.
+
+## Localizacao dos projetos
+
+- App Python: `Z:\01_Espaco_Usuarios\01_Espaco_Usuarios\11_Bruno\App Krig Py`
+- App R: `Z:\01_Espaco_Usuarios\01_Espaco_Usuarios\11_Bruno\app Krig\krigagem-R`
+- O `app.R` do projeto R permanece intacto e serve apenas como referencia/rollback operacional.
+- Nao misturar arquivos, testes, outputs ou documentacao dos dois apps.
+
+## Como continuar no novo chat
+
+- Abrir o projeto Python pela pasta `App Krig Py`.
+- Usar este `.codex` como memoria tecnica do App Py.
+- Nao buscar regras atuais do Python no `.codex` do R; o R tem fila, worker e entrega propria.
+- Registrar aqui somente mudancas validadas do App Py.
+- Manter o motor antigo Python como rollback enquanto o motor do laboratorio estiver em validacao.
+
+## Estado atual do App Py
+
+- Pacote `krigagem-lab 0.8.0` em Python 3.12.
+- Motor ativo baseado no `kriging_pipeline` validado pelo laboratorio; o motor Python anterior permanece no codigo somente como rollback durante a validacao.
+- Interface em Shiny for Python com modo automatico e configuracao detalhada.
+- Entrada por GeoPackage, GeoJSON e Shapefile; Shapefile exige `.shp`, `.dbf` e `.shx` juntos.
+- Leitura de camadas, sugestao de camada de pontos, selecao de variavel numerica e mascara opcional.
+- Limpeza numerica, CRS metrico, geometrias, centroides quando necessarios e diagnostico local de outliers.
+- Semivariograma, ajustes Exp/Sph/Gau, LOOCV e krigagem ordinaria local.
+- A relacao pepita/patamar de 10% a 20% e uma preferencia penalizada, nao uma trava.
+- Escala original como padrao; `log` e `log1p` somente pela configuracao detalhada.
+- Mascara vetorial ou raster opcional, grade configuravel, GeoTIFF de predicao e variancia.
+- Relatorio metodologico, relatorio HTML, manifestos e pacote ZIP auditado.
+- Execucao em segundo plano com barra de progresso das 13 etapas.
+
+## Execucao
+
+Na raiz do projeto Python:
+
+```powershell
+.\.venv\Scripts\python.exe -m krigagem.ui.launcher --open
+```
+
+Endereco padrao:
+
+```text
+http://127.0.0.1:8768
+```
+
+## Validacao conhecida
+
+- Fluxo funcional do novo motor aprovado com geracao de raster, relatorio e ZIP.
+- Suite Python completa: 107 testes aprovados em 21/08/2026.
+- Correcao da preparacao `['geometry']`: 9 testes focados aprovados em 21/08/2026.
+- Correcao dos botoes iniciais responsivos: 4 testes de UI aprovados em 21/08/2026.
+- O motor nao possui parametros condicionados a Salvador, Curitiba ou outro municipio.
+
+## Mudancas recentes do App Py
+
+[2026-08-21] Motor do laboratorio como motor ativo
+
+- Integrado o script/pipeline do laboratorio como motor ativo do App Py.
+- Criados os adaptadores `src/krigagem/workflow/lab_engine.py` e `src/krigagem/workflow/pipeline_automatic.py`.
+- `src/krigagem/workflow/__init__.py` passou a expor o fluxo automatico pelo novo adaptador.
+- O motor antigo permanece em `src/krigagem/workflow/automatic.py` como rollback.
+- O motor aceita GeoDataFrame em memoria, preserva CRS metrico projetado, estima UTM quando necessario e converte geometrias nao pontuais para centroides.
+- A preferencia de pepita/patamar deixou de ser forçada: virou penalizacao suave no ranking dos modelos.
+- `jinja2` foi adicionado para os templates do relatorio do pipeline.
+- `pyproject.toml` empacota o codigo do projeto e o `kriging_pipeline` extraido em `external/pipeline_krigagem`.
+- A suite completa aprovou 107 testes; `pip check` e wheel foram validados.
+
+[2026-08-21] Preparacao com geometria ativa real
+
+- A preparacao deixou de assumir que a coluna espacial chama literalmente `geometry`.
+- GeoPackages com geometria ativa chamada `geom` ou outro nome agora sao aceitos.
+- Teste unitario cobre GeoDataFrame com coluna espacial `geom`.
+
+[2026-08-21] Responsividade da tela inicial
+
+- Os cards da tela inicial foram ajustados como colunas flexiveis.
+- Os botoes de fluxo mantem area clicavel estavel em desktop e mobile.
+- A decoracao visual dos cards nao intercepta cliques.
+- Testes de UI passaram apos a correcao.
+
+## Historico importado do .codex do R
+
+As fases abaixo estavam registradas no `.codex` do app R antes da separacao definitiva. Os caminhos citados como `python/...` pertenciam ao antigo subprojeto dentro do R; hoje o projeto correspondente e a raiz `App Krig Py`.
+
+[2026-08-12] Migracao R para Python - Fase 1
+
+- O app R permanece integralmente operacional na raiz do repositorio. `app.R`, `main.R`, `R/`, `config/`, `www/` e `tests/` nao foram alterados pela migracao.
+- Criado o projeto isolado `python/`, instalavel como pacote `krigagem-lab` em Python 3.12.
+- A configuracao operacional possui contratos tipados e validacao sem defaults silenciosos. O YAML empacotado deve permanecer estruturalmente identico a `config/parametros.yml` enquanto os dois motores coexistirem.
+- O comando `python -m krigagem check-config` valida a configuracao e informa os parametros centrais da fase atual.
+- `pyproject.toml` e `uv.lock` fixam o ambiente reproduzivel. Nesta fase, somente PyYAML e ferramentas de teste foram adicionados; dependencias GIS entram junto com os respectivos modulos.
+- Testes arquiteturais bloqueiam nomes de cidades, materiais de regressao, `rpy2` e `Rscript` no codigo de producao Python, alem de impedir importacao de `tests/` pelo motor.
+- O hash de referencia de `app.R` e conferido automaticamente para garantir que a versao R preservada nao seja alterada acidentalmente durante esta fase.
+- Oito testes Python foram aprovados. O pacote wheel foi gerado com o YAML incluido, e o teste R de UI/reatividade continuou aprovado.
+- A proxima fase deve implementar uma prova numerica isolada para Exp/Sph/Gau, ajuste ponderado e solucionador da krigagem antes da migracao dos demais modulos.
+
+[2026-08-12] Migracao R para Python - Fase 2
+
+- Criado o nucleo `python/src/krigagem/geostat/`, ainda isolado da interface e do fluxo de producao R.
+- As formulas Exponencial, Esferica e Gaussiana reproduzem a parametrizacao de `gstat`, incluindo pepita, contribuicao estrutural, patamar e alcance.
+- O fitting reproduz `fit.method = 7`: pesos fixos `N(h) / h^2`, Gauss-Newton, limite relativo de passo de 20%, parada em `1e-5`, maximo de 200 iteracoes e refit de sill negativo fixado em zero.
+- `scipy.linalg` e usado apenas para a algebra linear do fitting. `scipy.optimize.least_squares` nao foi adotado porque convergiu para outro resultado no modelo Gaussiano, alterando o comportamento historico validado do app.
+- Implementada krigagem ordinaria pontual por sistema de semivariancias, com previsao, variancia, multiplicador de Lagrange, pesos, vizinhanca global ou local, `nmin`, `nmax`, `max_distance` e desempate deterministico por ordem da amostra.
+- Falta de vizinhos, sistema singular e variancia invalida produzem status controlado e `NaN`, sem fabricar estimativas.
+- Referencias independentes geradas com R 4.5.3 e `gstat` 2.1-6 validam curvas, ajustes, refit em zero, vizinhancas, previsoes e variancias para Exp/Sph/Gau.
+- Vinte e quatro testes Python foram aprovados; a cobertura do novo nucleo geoestatistico foi 84%. Os testes R de ajuste e krigagem ordinaria tambem permaneceram aprovados.
+- `app.R` segue intacto com SHA-256 `80E4297DAF42900F9097663706EAF7201E5EC4F305F05FB5A55512840B918C54`.
+- A proxima fase deve migrar leitura espacial, limpeza numerica, validacao de CRS e geometrias, sem integrar ainda a interface Python.
+
+[2026-08-13] Migracao R para Python - Fase 3
+
+- Criados `python/src/krigagem/io/` e `python/src/krigagem/preprocessing/`, ainda isolados da interface e sem chamadas ao runtime R.
+- A leitura vetorial aceita `.gpkg`, `.shp` e `.geojson`, lista tipo e quantidade de feicoes e exige selecao explicita quando existem varias camadas.
+- A limpeza numerica reproduz as regras atuais de separadores decimal/milhar, preserva a coluna original e nao altera o objeto de entrada.
+- CRS ausente, geografico ou projetado em unidade nao metrica e bloqueado. Nenhuma camada e reprojetada automaticamente.
+- Implementados resumo de geometrias, alertas de valores/feicoes, deteccao de coordenadas de pontos duplicadas, envoltorio convexo e buffer em metros.
+- O buffer usa 30 segmentos por quarto de circulo para reproduzir a discretizacao padrao do `sf`; no GeoPackage de teste, hull, extensao e area do buffer coincidiram com a referencia R dentro de `1e-6 m2`.
+- Adicionadas dependencias GIS reproduziveis: GeoPandas 1.1.4, Pandas 3.0.5, Pyogrio 0.13.0, Pyproj 3.7.2 e Shapely 2.1.2; o `uv.lock` registra tambem GDAL 3.12.4 fornecido pelo Pyogrio.
+- Trinta e sete testes Python foram aprovados, com 85% de cobertura total e 92% a 97% nos novos modulos. Os testes R de preparacao manual e do GeoPackage permaneceram aprovados.
+- O wheel `krigagem_lab-0.3.0-py3-none-any.whl` e o source distribution foram gerados fora do repositorio com os novos pacotes incluidos.
+- `app.R` segue intacto com SHA-256 `80E4297DAF42900F9097663706EAF7201E5EC4F305F05FB5A55512840B918C54`.
+- A proxima fase deve migrar Moran e semivariograma experimental, ainda sem substituir o app R.
+
+[2026-08-13] Migracao R para Python - Fase 4
+
+- Criado `python/src/krigagem/diagnostics/moran.py` com KNN dirigido, desempate deterministico, pesos padronizados por linha e Moran global equivalente ao fluxo atual do `spdep`.
+- O teste de Moran reproduz a hipotese de randomizacao, esperanca, variancia, z-score, p-value unilateral `greater`, interpretacao, status auxiliar e ajuste de `k` quando existem poucos valores validos.
+- Variancias teoricamente nulas sao estabilizadas apenas dentro da precisao de maquina. No grafo completo do GeoPackage de teste, o resultado permanece `z = 0` e `p = 0,5`, sem calibracao por base ou municipio.
+- Criado `python/src/krigagem/geostat/experimental.py` com validacao de pontos/CRS, exclusao auditavel de registros invalidos, preservacao de duplicatas e contabilizacao de pares em distancia zero.
+- Distancias maxima e minima, cutoff, largura e sugestao de classes reproduzem as regras atuais, incluindo a parte inteira de `((maior distancia / 3) / (2 x menor distancia positiva))` e os limites de 5 a 1000 classes.
+- O semivariograma classico usa pares com distancia menor ou igual ao cutoff, intervalos `(anterior, limite]`, media das distancias e `0,5 x (z_i - z_j)^2`; classes vazias nao sao fabricadas.
+- O resultado experimental pode ser convertido diretamente para o fitting Exp/Sph/Gau migrado, mantendo um unico nucleo geoestatistico.
+- Nenhuma dependencia foi adicionada: NumPy e SciPy existentes implementam os calculos; `libpysal`, `esda`, PyKrige e GSTools continuam fora do runtime para evitar defaults divergentes e dependencias redundantes.
+- O comando `python -m krigagem check-config` passa a identificar corretamente a migracao como Fase 4.
+- Referencias independentes de R 4.5.3, `spdep` 1.4-2 e `gstat` 2.1-6 validaram vizinhos, pesos, Moran, p-value, classes, distancias, semivariancias e contagens de pares em grades, pontos irregulares e duplicatas.
+- Cinquenta e quatro testes Python foram aprovados, com 84% de cobertura total, 86% no Moran e 80% no semivariograma experimental. As barreiras contra gabaritos e runtime R permaneceram aprovadas.
+- `tests/teste_diagnostico_moran.R` e `tests/teste_semivariograma_experimental.R` permaneceram aprovados; os warnings exibidos sao os ja conhecidos de pontos identicos e metadados do compartilhamento `Z:`.
+- O wheel `krigagem_lab-0.4.0-py3-none-any.whl` e o source distribution foram gerados fora do repositorio com `diagnostics/` e `geostat/experimental.py` incluidos.
+- `app.R` segue como caminho operacional de rollback e nao foi integrado nem alterado nesta fase.
+- A proxima fase deve migrar diagnostico da variavel, transformacoes, validacao cruzada, retorno a escala original e residuos, reutilizando os nucleos ja validados.
+
+[2026-08-13] Migracao R para Python - Fase 5
+
+- Criado `python/src/krigagem/diagnostics/variable.py` com resumo descritivo, assimetria simples, limites IQR e sinalizacao de possiveis outliers. Nenhuma amostra e removida automaticamente.
+- As transformacoes `original`, `log` e `log1p` preservam as regras atuais: `log` exige valores estritamente positivos e `log1p` aceita zero, mas bloqueia negativos. A coluna original e todas as versoes disponiveis permanecem auditaveis.
+- Criado `python/src/krigagem/geostat/cross_validation.py` com validacao de pontos, CRS metrico, quantidade minima, folds entre 3 e 10, `nmin`, `nmax` e distancia maxima.
+- Os folds reproduzem `scale()` e `stats::kmeans(..., nstart = 20, iter.max = 100, algorithm = "Lloyd")`. A inicializacao usa Mersenne-Twister e amostragem por rejeicao compativeis com R, em estado local, permitindo repetir inclusive os rotulos dos folds para a mesma semente.
+- Cada fold chama o mesmo solucionador de krigagem ordinaria migrado na Fase 2. Exp, Sph e Gau sao comparados por cobertura, vies, MAE, RMSE, correlacao, R2, erro padronizado medio e RMSE padronizado.
+- O ranking usa, nesta ordem, menor RMSE, menor MAE, menor vies absoluto e maior correlacao. Ajustes nao selecionaveis continuam visiveis, mas nao recebem predicoes nem ranking.
+- Criado `python/src/krigagem/diagnostics/residuals.py` com residuos fora do fold, smearing de Duan, retorno a escala original e propagacao da variancia lognormal para `log` e `log1p`.
+- O fator de smearing usa a media de `exp(residuo observado - predito)` e exige ao menos 10 residuos finitos para transformacoes. Na escala original, o retorno e a identidade e o fator permanece 1.
+- O diagnostico residual registra vies, MAE, RMSE e desvio-padrao nas escalas de modelagem e original, assimetria, Shapiro-Wilk e Moran residual. Acima de 5.000 residuos, a subamostra de Shapiro usa a mesma amostragem sem reposicao e a mesma semente do R.
+- A anisotropia continua somente diagnostica. Variogramas nas direcoes 0, 45, 90 e 135 graus sao calculados apenas quando `Moran residual >= 0,10` e `p-value < 0,05`; razao de alcances a partir de 1,5 gera recomendacao de teste separado, nunca alteracao automatica.
+- Referencias independentes de R 4.5.3, `stats` 4.5.3, `gstat` 2.1-6 e `spdep` 1.4-2 validaram resumo, transformacoes, folds, predicoes, variancias, metricas, ranking, smearing, retorno de escala, Shapiro, Moran residual e variogramas direcionais.
+- Setenta e seis testes Python foram aprovados na suite final da fase, com 84% de cobertura total, 87% no diagnostico da variavel, 83% na validacao cruzada e 78% nos residuos.
+- `tests/teste_diagnostico_moran.R`, `tests/teste_validacao_cruzada.R` e `tests/teste_retorno_residuos_anisotropia.R` permaneceram aprovados. Os warnings do Moran sobre coordenadas identicas sao conhecidos e nao fatais.
+- Nenhuma dependencia foi adicionada: NumPy, Pandas, SciPy e GeoPandas existentes executam toda a fase. O pacote passa para `krigagem-lab` 0.5.0.
+- O wheel `krigagem_lab-0.5.0-py3-none-any.whl` e o source distribution foram gerados fora do repositorio com os novos modulos incluidos; o lock resolveu as mesmas 21 dependencias e `pip check` nao encontrou inconsistencias.
+- `app.R` permanece o caminho operacional de rollback, sem integracao com Python e com SHA-256 inalterado `80E4297DAF42900F9097663706EAF7201E5EC4F305F05FB5A55512840B918C54`.
+- A proxima fase deve migrar grade raster deterministica, processamento em blocos, mascara, recorte e exportacao GeoTIFF, ainda sem substituir a interface R.
+
+[2026-08-13] Migracao R para Python - Fase 6
+
+- Criado `python/src/krigagem/raster/` com um contrato raster independente de interface. A matriz usa ordem linha a linha a partir do canto superior esquerdo, e as predicoes usam os centros das celulas na mesma ordem do fluxo `terra`.
+- A grade quadrada e alinhada de forma deterministica a uma origem informada. A extensao e expandida por `floor`/`ceiling` com a mesma tolerancia do R, preservando resolucao horizontal e vertical exatas, inclusive no padrao 50 x 50 m.
+- Mascaras vetoriais de poligonos sao reprojetadas em memoria para o CRS metrico de modelagem, alinhadas na origem `0,0` e rasterizadas pelo centro da celula. Mascaras raster podem ser reprojetadas e reamostradas por vizinho mais proximo; a origem nunca e alterada no arquivo de entrada.
+- A area bruta de predicao e formada pelo buffer sobre uma grade que estende a mascara para fora. O produto recortado volta a geometria da mascara e converte todas as celulas externas em `NoData`, evitando a borda colorida no resultado final.
+- A krigagem raster reutiliza exclusivamente o solucionador ordinario da Fase 2 e processa apenas celulas validas em blocos. `nmin`, `nmax`, distancia maxima, progresso, celulas estimadas, falhas controladas, tempo e memoria permanecem observaveis.
+- O tamanho do bloco altera apenas o uso de memoria: testes com 7 e 10.000 celulas por bloco produziram predicoes e variancias identicas. Nenhum valor intermediario e arredondado.
+- Os rasters bruto e recortado passam pelo retorno a escala original da Fase 5. Para `log` e `log1p`, smearing e variancia lognormal sao preservados; para `original`, o fator efetivo e 1 e o retorno e a identidade.
+- Criado `python/src/krigagem/io/raster.py` para leitura de bandas raster, leitura unificada de mascaras vetoriais/raster e escrita atomica de GeoTIFF. A exportacao usa `float64`, `COMPRESS=DEFLATE`, `PREDICTOR=3` e `NoData=-99999`, reabre o arquivo temporario e valida CRS, grade, valores e transparencia antes de substituir um resultado existente.
+- Os nomes principais permanecem compativeis: `krigagem_<identificador>.tif`, `krigagem_<identificador>_recorte_mascara.tif` e, quando ha transformacao, os dois equivalentes `_escala_original.tif`.
+- Referencias independentes geradas com R 4.5.3, `terra` 1.9-25, `sf` 1.1-1 e `gstat` 2.1-6 validaram extensao, dimensoes, ordem das celulas, 64 predicoes, 64 variancias e o recorte por mascara dentro de tolerancia numerica de `2e-13`.
+- A suite Python possui 91 testes aprovados e 84% de cobertura total; os novos modulos ficaram com 82% no nucleo raster, 90% no fluxo em blocos e 79% no I/O raster.
+- `tests/teste_fluxo_raster_padrao.R`, `tests/teste_krigagem_ordinaria.R` e `tests/teste_retorno_residuos_anisotropia.R` permaneceram aprovados. A regressao Salvador do caminho R manteve correlacao `0.99999903` e MAE `0.00034271`.
+- Foram adicionados somente `rasterio` e `affine` para o contrato raster/GDAL. O lock resolveu 26 pacotes e `pip check` nao encontrou dependencias quebradas.
+- O pacote passa para `krigagem-lab` 0.6.0. O wheel de 53.309 bytes e o source distribution de 45.644 bytes foram gerados fora do repositorio com o modulo `raster/` incluido.
+- `app.R` permanece o caminho operacional de rollback, sem integracao com Python e com SHA-256 inalterado `80E4297DAF42900F9097663706EAF7201E5EC4F305F05FB5A55512840B918C54`.
+- A proxima fase deve conectar os modulos Python ja validados em um fluxo automatico auditavel e gerar o pacote final, mantendo a interface R como caminho principal ate a Fase 8.
+
+[2026-08-14] Migracao R para Python - Fase 7
+
+- Criado `python/src/krigagem/workflow/automatic.py`, que conecta os modulos das Fases 1 a 6 em um unico motor automatico. A entrada publica recebe amostras, variavel, projeto e mascara raster opcional; nenhuma interface ou regra municipal foi incorporada ao motor.
+- O fluxo registra as mesmas 13 etapas do app R e oferece callbacks de progresso. Em caso de erro, a etapa e a mensagem ficam identificadas, os objetos concluidos permanecem no resultado e os CSVs de auditoria continuam disponiveis.
+- A transformacao respeita a preferencia configurada somente quando os valores permitem. A selecao de Moran usa o menor `k` candidato que conecta a vizinhanca KNN simetrizada e preserva a avaliacao de todos os candidatos.
+- Os parametros iniciais dos ajustes reproduzem a regra robusta do R: medianas das primeiras e ultimas classes, fallback positivo por amplitude e alcance inicial igual a `cutoff / 3`. Exp, Sph e Gau permanecem visiveis mesmo quando um ajuste nao e selecionavel.
+- O modelo final e escolhido exclusivamente pela validacao cruzada espacial e deve atingir a cobertura minima configurada. Residuos fora do fold definem o smearing e ativam a avaliacao direcional apenas quando o criterio de Moran residual e atendido.
+- Sem mascara externa, a grade exata usa o buffer operacional. Com mascara raster preparada, o recorte preserva `NoData`. A krigagem continua usando o mesmo solucionador, vizinhanca e processamento em blocos ja validados.
+- Criado `python/src/krigagem/delivery.py` para escrita atomica de CSV/texto, relatorio HTML autocontido com tabelas rolaveis e pacote ZIP validado antes da substituicao do arquivo anterior.
+- O pacote final contem `entrega/`, `arquivos_tecnicos/`, `MANIFESTO.csv`, `LEIA_ME.txt` e `AMBIENTE_PYTHON.txt`. O manifesto inclui tamanho, data e MD5 somente dos arquivos explicitamente gerados na execucao atual, impedindo a inclusao acidental de resultados antigos.
+- A consolidacao opcional de imoveis, a deteccao de camadas de upload, a interface Python, cancelamento/retomada e os adaptadores QGIS/ArcGIS permanecem fora desta fase. A entrega automatica padrao e a superficie raster; a consolidacao fica registrada como `nao aplicavel`.
+- A suite Python passou com 98 testes e 85% de cobertura total; o novo orquestrador ficou com 86%. `pip check`, wheel e source distribution `krigagem-lab 0.7.0` foram aprovados.
+- Os testes R de equivalencia entre modos, fluxo automatico e relatorio/empacotamento foram aprovados novamente. `app.R` permanece o rollback operacional, sem alteracao e com SHA-256 `80E4297DAF42900F9097663706EAF7201E5EC4F305F05FB5A55512840B918C54`.
+- A Fase 8 deve criar a interface Python e a leitura orientada a upload reutilizando `run_automatic_flow`, sem duplicar regras geoestatisticas nem remover a interface R antes da validacao com dados oficiais.
+
+[2026-08-14] Migracao R para Python - Fase 8
+
+- Criada a interface em Shiny for Python, mantendo a identidade azul, os titulos serifados e a separacao em cartoes do app R, com melhor hierarquia visual, navegacao, responsividade e pagina propria de resultados.
+- A tela inicial preserva os modos `Passo a passo` e `Execucao automatica`. Os dois usam exclusivamente `krigagem.workflow.run_automatic_flow`; o modo detalhado apenas libera parametros tecnicos adicionais e nao cria outro motor estatistico.
+- A entrada aceita GeoPackage, GeoJSON e Shapefile. No Shapefile, `.shp`, `.dbf` e `.shx` devem ser enviados juntos; os arquivos sao reconstruidos em uma pasta temporaria exclusiva da sessao.
+- O app detecta camadas de pontos, sugere a camada de amostras, lista colunas numericas e prioriza nomes usuais de variaveis como renda, valor e preco. Mascaras vetoriais e raster continuam opcionais e sao preparadas pelo modulo espacial ja validado.
+- A configuracao minima permite informar projeto, resolucao da grade e mascara. O modo detalhado libera transformacao, Moran, cutoff, classes, modelos Exp/Sph/Gau, validacao cruzada, vizinhanca e tamanho de bloco.
+- A pre-analise exibe arquivo, camada, quantidade de amostras, CRS, variavel, valores validos, mascara e resolucao antes da execucao. Erros de upload, geometria ou configuracao bloqueiam o botao com mensagem objetiva.
+- A execucao apresenta as 13 etapas, progresso, status e mensagens de auditoria. Ao concluir, a pagina de resultados mostra modelo, transformacao, cobertura, celulas, previa transparente do raster, comparacao da validacao cruzada, decisoes e download do ZIP final.
+- A implementacao principal, o CSS e os adaptadores de interface fazem parte do pacote `krigagem-lab 0.8.0`; `apps/app.py` permanece apenas como inicializador de desenvolvimento.
+- Na unidade de rede `Z:`, iniciar na raiz atual `App Krig Py` com `.\.venv\Scripts\python.exe -m krigagem.ui.launcher --open`. Essa forma evita a limitacao do Windows com wrappers `.exe` e DLLs cientificas carregadas por caminho UNC.
+- O servidor empacotado respondeu em `http://127.0.0.1:8768` com HTTP 200 e entregou titulo, estilos, navegacao e upload. A suite final aprovou 107 testes; `pip check`, wheel, source distribution e inclusao dos arquivos da UI no wheel foram validados.
+- O teste R de refinamento da UI e reatividade permaneceu aprovado. `app.R` continua intacto como rollback, com SHA-256 `80E4297DAF42900F9097663706EAF7201E5EC4F305F05FB5A55512840B918C54`.
+- Adaptadores QGIS/ArcGIS e substituicao definitiva da interface R continuam condicionados a testes oficiais do laboratorio na interface Python.
+
+[2026-08-17] Progresso da krigagem na interface Python
+
+- A execucao completa deixou de ocupar o ciclo reativo da pagina. O motor `run_automatic_flow` continua o mesmo, mas agora e executado em tarefa de segundo plano.
+- O botao passa a mostrar `Krigagem em andamento...`, bloqueia novos cliques enquanto o calculo esta ativo e volta ao estado normal apenas ao concluir ou reportar erro.
+- A tela exibe uma barra de progresso com percentual, etapa atual e mensagem real das 13 etapas. A linha do tempo continua sendo atualizada durante a execucao.
+- Erros de processamento passam a aparecer como `ERRO - Execucao interrompida`, sem serem confundidos com erros de upload da entrada.
+- A suite Python permaneceu aprovada com 107 testes. O servidor atualizado responde em `http://127.0.0.1:8768`.
+
+[2026-08-17] Ajuste visual durante o progresso
+
+- Os paineis de status, botao, barra e linha do tempo deixam de receber o esmaecimento padrao do Shiny enquanto atualizam durante a krigagem.
+- A barra azul continua sendo a unica indicacao visual de processamento, evitando que metade da tela pareca cinza durante as atualizacoes.
+
+[2026-08-20] Separacao dos projetos R e Python
+
+- O app R permanece nesta pasta e volta a ser o projeto ativo para a entrega atual.
+- O app Python foi transferido para `Z:\01_Espaco_Usuarios\01_Espaco_Usuarios\11_Bruno\App Krig Py` e possui `.codex` e `.gitignore` proprios.
+- A partir da retomada do App Py, o projeto Python volta a ser trabalhado separadamente; nenhuma regra ou arquivo do app R depende da nova pasta.
+
+[2026-08-24] Revisao do motor ativo - Etapas 1 e 2
+
+- Corrigido o sinal do multiplicador de Lagrange na variancia da krigagem por covariancia, com regressao numerica contra a referencia `gstat`.
+- Outliers locais fortes permanecem apenas sinalizados quando `remover_outliers_automaticamente` e falso; remocao e quantidade excluida passam a ser auditadas no manifesto do app.
+- Mascara externa sem interseccao com a area de predicao agora interrompe o fluxo em vez de ser ignorada.
+- O motor ativo compara todos os modelos configurados por validacao cruzada k-fold espacial. Os folds usam o algoritmo e a semente ja validados no nucleo `krigagem.geostat`.
+- O modelo final deve atingir a cobertura minima e e selecionado por RMSE, MAE, vies absoluto, correlacao e ordem estavel de modelos. O melhor ajuste do semivariograma permanece registrado separadamente.
+- `folds`, `seed`, `nmin`, `nmax` e `max_distance` passam da configuracao tipada para validacao e krigagem; a comparacao completa fica no manifesto, CSV, relatorio e tela de resultados.
+- A base operacional de teste passa a ser `C:\Users\LabFSG\Desktop\Resultado Krig lote 3 e 4\Entradas\l34_entradas_UF_COMPLETA_ES_separado\l34_uf_final\AL_alagoas\AL_UF_COMPLETA\PROCESSADO_CRS_KRIGAGEM.gpkg`; Salvador nao deve ser usado nos proximos ensaios.
+- No ensaio completo com 1.728 pontos de Alagoas, o ajuste isolado indicou Gaussiano, mas a validacao espacial selecionou Exponencial com RMSE 887,324944 e 100% de cobertura. O fluxo estimou 314.665 celulas sem falhas e gerou relatorio e pacote final em 147,4 segundos.
+- A suite completa aprovou 114 testes. Otimizacao da grade, progresso por celulas e processamento em blocos permanecem para a Etapa 3.
+
+[2026-08-24] Revisao do motor ativo - Etapa 3
+
+- A grade regular deixou de ser materializada durante o diagnostico. Limite, buffer, mascara e resolucao permanecem preparados antes do semivariograma; contagem e geracao das celulas ocorrem somente na etapa Krigagem, depois da selecao do modelo.
+- A geracao percorre a caixa envolvente em blocos vetorizados com Shapely, preserva a ordem e o `grid_id` da grade anterior e mantem em memoria apenas as celulas validas de cada bloco durante o calculo.
+- A krigagem ordinaria consulta vizinhos em lote com `cKDTree` e resolve os sistemas de cada bloco de forma vetorizada. Casos com distancia maxima ou matrizes singulares preservam o caminho numerico individual anterior.
+- `tamanho_bloco` passa da configuracao do app ao motor ativo e fica auditado no manifesto com `block_size` e `processed_blocks`.
+- A interface recebe progresso exato por celulas processadas/total a cada bloco. O percentual global incorpora a fracao da etapa e nao recua durante a exportacao posterior dos arquivos.
+- No ensaio oficial com os 1.728 pontos de Alagoas, foram processadas 314.665 celulas em 51 blocos de ate 10.000 candidatos, sem celulas nao estimadas. O tempo total caiu de 147,4 para 54,5 segundos; a etapa Krigagem caiu de 122,8 para 42,3 segundos e o Diagnostico de 11,7 para 0,03 segundo.
+- Os rasters da Etapa 2 e da Etapa 3 possuem a mesma forma e mascara, com diferenca maxima absoluta zero em predicao e variancia nas 314.665 celulas validas.
+- O pacote da validacao esta em `output/validacao_etapa3_alagoas_20260824_140124/pacote_final/pacote_krigagem_alagoas_etapa_3.zip`.
+- A suite passa a possuir 116 testes, incluindo equivalencia da grade em blocos, equivalencia numerica da krigagem, auditoria do tamanho de bloco e monotonicidade do progresso.
+
+[2026-08-24] Organizacao modular e carregamento sob demanda
+
+- O fluxo ativo passa a se chamar canonicamente `src/krigagem/workflow/automatic.py`. O nome anterior `pipeline_automatic.py` permanece como compatibilidade e a implementacao historica da Fase 7 foi movida para `workflow/legacy/phase7_automatic.py`.
+- Estado, tempo, mensagens e percentual das 13 etapas foram extraidos para `workflow/progress.py`; o orquestrador deixou de manter funcoes internas duplicadas para esse controle.
+- O motor do laboratorio foi separado em `kriging_pipeline/pipeline_stages/`: preparacao, diagnostico, modelagem/validacao, interpolacao em blocos e saida/relatorio. `pipeline.py` caiu de 439 para 139 linhas e apenas coordena essas fases na ordem operacional.
+- A interface foi dividida entre `ui/layout.py`, responsavel pelas paginas estaticas, e `ui/app.py`, responsavel pelo servidor reativo. O servidor caiu de 1.048 para 691 linhas.
+- GeoPandas, Pandas, I/O vetorial, raster e workflow deixaram de ser carregados na tela estatica. O tempo medido de importacao do app na unidade de rede caiu de 69,2 para 10,6 segundos, reducao aproximada de 85%.
+- O motor estatistico e pre-aquecido uma unica vez em thread daemon quando uma sessao Shiny abre. A execucao fria isolada registrou 36,6 segundos de importacao; com o motor aquecido, a preparacao de Alagoas voltou a 2,45 segundos.
+- A validacao modular oficial selecionou novamente Exponencial, manteve 100% de cobertura e estimou 314.665 celulas. Predicao, variancia e mascara foram identicas a Etapa 3, com diferenca maxima absoluta zero.
+- O ensaio aquecido de Alagoas terminou em 59,9 segundos. O pacote esta em `output/validacao_estrutura_aquecida_alagoas_20260824_145913/pacote_final/pacote_krigagem_alagoas_estrutura_modular_aquecida.zip`.
+
+[2026-08-24] Adaptatividade de hardware e paralelismo controlado
+
+- A proposta de adaptatividade foi validada no motor ativo. `src/krigagem/hardware.py` usa `psutil` no inicio de cada submissao para registrar nucleos fisicos/logicos e RAM disponivel, classificar o perfil como basico, intermediario ou avancado e limitar workers e tamanho de bloco.
+- O motor usa `ThreadPoolExecutor` com no maximo um bloco pendente por worker. Coordenadas, valores, arvore `cKDTree` e modelo sao somente leitura; cada worker produz arrays proprios e todo progresso, GeoDataFrame e I/O continua no fluxo principal.
+- A fila preserva a ordem dos blocos. Testes com execucao sequencial e paralela mantiveram predicao, variancia, vizinhos e mascara; no ensaio oficial de Goiania os GeoTIFFs ficaram exatamente iguais, com diferenca maxima absoluta zero.
+- Predicao e variancia passam diretamente dos blocos para matrizes `float32` indexadas por `grid_id`, sem acumular toda a grade como GeoDataFrame. Acima de `max_celulas_grid_vetorial`, GeoPackage e CSV de celulas sao omitidos com justificativa no manifesto; os dois GeoTIFFs finais permanecem completos.
+- Na workstation Xeon de teste, o perfil foi `intermediario`: 4 nucleos fisicos, 8 logicos, aproximadamente 10,7 GiB disponiveis, 4 workers e blocos efetivos de 20.000 celulas.
+- Com Goiania a 50 m, 703.850 celulas foram estimadas sem falhas. A etapa Krigagem caiu de 32,64 s sequencial para 17,24 s adaptativa, reducao de 47,2%; a execucao completa caiu de 83,87 s para 69,39 s.
+- Com a resolucao de 10 m do caso lento, 17.596.625 celulas foram estimadas sem falhas em 1.440 blocos. A etapa Krigagem levou 308,85 s e o fluxo completo 400,40 s (6 min 40 s), sem criar o GeoPackage temporario que anteriormente ultrapassou 1,6 GB.
+- O pacote oficial de 10 m esta em `output/benchmark_goiania_10m_adaptativo_20260824_154056/pacote_final/pacote_krigagem_benchmark_goiania_10m_adaptativo.zip`.
+- A suite completa aprovou 123 testes antes da prova final; os testes cobrem perfis, limite de memoria, equivalencia paralela e processamento sem coleta vetorial. A integracao tambem valida agora a omissao auditavel dos artefatos tecnicos acima do limite.
+
+[2026-08-24] Fila sequencial e limpeza de seguranca
+
+- A interface passa a possuir a pagina `Fila de Processamento`, com nome do arquivo, projeto, status e tempo de execucao. O botao principal agora adiciona a configuracao atual a fila e retorna imediatamente para a interface.
+- Cada item recebe um snapshot proprio dos arquivos de amostras e mascara em `queue_work/<job_id>`. Alterar ou remover o upload atual nao afeta trabalhos pendentes ou em execucao.
+- Um unico `reactive.extended_task` consome o primeiro item pendente e somente despacha o proximo depois da compactacao e limpeza do anterior. A fila e local a sessao Shiny e nao usa Celery, Redis ou processos externos.
+- O progresso e aceito apenas quando o `job_id` coincide com o item ativo. Atualizacoes atrasadas do item anterior nao podem alterar a barra, a linha do tempo ou o estado do municipio seguinte.
+- Ao concluir, a previa raster e convertida em SVG compacto, referencias a `prediction_raster` e `engine` sao removidas e apenas o diretorio do pacote final e copiado para `queue_results/<job_id>`. O workspace completo, incluindo uploads reservados, rasters intermediarios e arquivos tecnicos ja empacotados, e removido.
+- Em sucesso, falha ou excecao, as referencias locais ao GeoDataFrame sao liberadas e `gc.collect()` e executado antes do proximo item. Ao encerrar a sessao, itens pendentes e resultados temporarios tambem sao removidos; se o motor ainda estiver ativo, a limpeza final ocorre ao retorno da thread.
+- A pagina Resultados usa exclusivamente o item selecionado na tabela da fila. Modelo, metricas, comparacao, decisoes, previa e download nao compartilham estado entre municipios.
+- A integracao executou dois GeoPackages reais sequencialmente, confirmou a remocao do primeiro workspace antes do segundo e preservou dois ZIPs e duas previas independentes. A suite completa passou com 128 testes.
+- Esta versao nao persiste a fila depois que a sessao do navegador e encerrada e nao inclui pausa, retomada ou repeticao automatica de falhas.
+
+[2026-08-24] ETA e temporizadores da fila
+
+- `src/krigagem/ui/eta.py` concentra os pesos das 13 etapas e o estimador temporal; o motor geoestatistico permanece sem regras de interface.
+- A estimativa inicial fixa e de 30 minutos. O tempo observado nas etapas concluidas recalibra o custo por peso, enquanto o progresso por celulas ajusta a duracao local da krigagem.
+- Etapas marcadas como `nao aplicavel` sao removidas do custo restante. Os pesos somam 100%, com 75% reservados para a krigagem raster conforme os ensaios de Alagoas e Goiania.
+- O timestamp e capturado na thread do worker no momento do callback e aplicado somente ao `job_id` ativo. Nenhum evento adicional e enviado pelo motor.
+- A aba da fila exibe tempo gasto, tempo restante da etapa e tempo restante total. `reactive.invalidate_later(1)` atualiza apenas o painel a cada segundo entre eventos do backend.
+

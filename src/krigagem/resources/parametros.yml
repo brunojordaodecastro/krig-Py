@@ -1,0 +1,60 @@
+crs_obrigatorio_metros: true
+buffer_metros: 1500
+k_moran: 8
+modelos_variograma:
+  - Exp
+  - Sph
+  - Gau
+cutoff_padrao: "1/3"
+classes_variograma: 12
+min_pontos_variograma: 5
+min_classes_ajuste: 3
+validacao_cruzada:
+  numero_folds: 5
+  semente: 20260723
+  nmin: 4
+  nmax: 16
+  maxdist: "sem_limite"
+krigagem_padrao:
+  modo_predicao: "raster_mascara"
+  transformacao_inicial: "log"
+  modelo_inicial: "Exp"
+  resolucao_m: 50
+  nmin: 4
+  nmax: 16
+  maxdist: "sem_limite"
+  tamanho_bloco: 10000
+  adaptar_hardware: true
+  max_workers: 8
+  nodata: -99999
+fluxo_automatico:
+  ativo: true
+  preferir_transformacao: "log"
+  cutoff_padrao: "auto"
+  usar_classes_sugeridas: false
+  limite_classes: 1000
+  modelos:
+    - Exp
+    - Sph
+    - Gau
+  moran_k_candidatos:
+    - 4
+    - 6
+    - 8
+    - 10
+    - 12
+    - 16
+    - 20
+    - 24
+    - 30
+  exigir_vizinhanca_conectada: true
+  cobertura_minima_modelo: 90
+  consolidar_alvos: false
+  gerar_pacote_final: true
+max_celulas_grid_vetorial: 50000
+custo_relacoes_moderado: 100000
+custo_relacoes_alto: 500000
+custo_relacoes_muito_alto: 2000000
+usar_saga: false
+remover_outliers_automaticamente: false
+usar_interface_pesada: false

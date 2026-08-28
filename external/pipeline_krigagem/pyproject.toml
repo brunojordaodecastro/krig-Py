@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kriging-pipeline"
+version = "0.1.0"
+description = "Pipeline auditavel para automatizacao de krigagem ordinaria."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "geopandas>=1.0.0",
+  "gstools>=1.7.0",
+  "jinja2>=3.1.0",
+  "matplotlib>=3.8.0",
+  "numpy>=1.26.0",
+  "pandas>=2.2.0",
+  "pydantic>=2.8.0",
+  "pyogrio>=0.9.0",
+  "pyproj>=3.6.0",
+  "pyyaml>=6.0.0",
+  "rasterio>=1.3.0",
+  "scikit-gstat>=1.0.18",
+  "scipy>=1.13.0",
+  "typer>=0.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "ruff>=0.5.0",
+]
+
+[project.scripts]
+kriging-pipeline = "kriging_pipeline.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
