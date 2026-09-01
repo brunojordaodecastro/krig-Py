@@ -73,6 +73,111 @@ def _technical_files(root: Path) -> list[Path]:
     return sorted(path for path in root.rglob("*") if path.is_file())
 
 
+def _format_decimal(value: Any, digits: int) -> str:
+    if value is None or pd.isna(value):
+        return ""
+    return f"{float(value):.{digits}f}".replace(".", ",")
+
+
+def _format_integer(value: Any) -> str:
+    if value is None or pd.isna(value):
+        return ""
+    return str(int(value))
+
+
+def _column_by_normalized_name(frame: pd.DataFrame, candidates: tuple[str, ...]) -> str | None:
+    normalized = {_identifier(column): column for column in frame.columns}
+    for candidate in candidates:
+        column = normalized.get(_identifier(candidate))
+        if column is not None:
+            return column
+    return None
+
+
+def _state_from_municipality_code(code: Any) -> str:
+    prefix_to_uf = {
+        "11": "RO", "12": "AC", "13": "AM", "14": "RR", "15": "PA", "16": "AP",
+        "17": "TO", "21": "MA", "22": "PI", "23": "CE", "24": "RN", "25": "PB",
+        "26": "PE", "27": "AL", "28": "SE", "29": "BA",
+        "31": "MG", "32": "ES", "33": "RJ", "35": "SP",
+        "41": "PR", "42": "SC", "43": "RS",
+        "50": "MS", "51": "MT", "52": "GO", "53": "DF",
+    }
+    digits = re.sub(r"\D", "", str(code))
+    return prefix_to_uf.get(digits[:2], "") if len(digits) >= 2 else ""
+
+
+def _input_summary(samples: pd.DataFrame) -> dict[str, str]:
+    municipality_column = _column_by_normalized_name(
+        samples,
+        (
+            "cd_mun",
+            "cd_municipio",
+            "codigo_municipio",
+            "codigo_ibge_municipio",
+            "cod_municipio",
+            "codmun",
+            "geocodigo",
+        ),
+    )
+    uf_column = _column_by_normalized_name(samples, ("uf", "sg_uf", "sigla_uf", "estado"))
+    municipalities = ""
+    uf = ""
+    if municipality_column is not None:
+        codes = samples[municipality_column].dropna().astype(str).str.strip()
+        codes = codes[codes.ne("")]
+        municipalities = _format_integer(codes.nunique()) if not codes.empty else ""
+        inferred_states = sorted({_state_from_municipality_code(code) for code in codes})
+        inferred_states = [state for state in inferred_states if state]
+        if len(inferred_states) == 1:
+            uf = inferred_states[0]
+    if uf_column is not None:
+        states = samples[uf_column].dropna().astype(str).str.strip().str.upper()
+        states = states[states.ne("")]
+        unique_states = sorted(states.unique())
+        if len(unique_states) == 1:
+            uf = unique_states[0]
+    return {"uf": uf, "municipalities": municipalities}
+
+
+def build_delivery_parameter_summary(
+    project: str,
+    samples: pd.DataFrame,
+    manifest: dict[str, Any],
+    output_path: str | Path,
+) -> Path:
+    variogram = manifest["variogram"]
+    validation = manifest["cross_validation"]
+    diagnostics = manifest.get("diagnostics", {})
+    input_summary = _input_summary(samples)
+    best_params = variogram["best_params"]
+    fit_metrics = variogram["fit_metrics"]
+    row = {
+        "Grupo": project,
+        "UF": input_summary["uf"],
+        "Municípios": input_summary["municipalities"],
+        "Modelo": variogram["best_model"],
+        "Efeito pepita (C0)": _format_decimal(best_params.get("nugget"), 6),
+        "Patamar (C0+C)": _format_decimal(best_params.get("sill"), 6),
+        "Alcance (m)": _format_decimal(best_params.get("range"), 3),
+        "Significância C0/patamar": _format_decimal(fit_metrics.get("nugget_sill_ratio"), 3),
+        "SSE": _format_decimal(fit_metrics.get("sse"), 3),
+        "AIC": _format_decimal(fit_metrics.get("aic"), 3),
+        "RMSE CV": _format_decimal(validation.get("rmse"), 6),
+        "R² CV": _format_decimal(validation.get("r2"), 6),
+        "CRS": manifest.get("target_crs", ""),
+        "Amostras": _format_integer(
+            diagnostics.get("valid_samples", diagnostics.get("count", len(samples)))
+        ),
+    }
+    return write_csv_atomic(
+        pd.DataFrame([row]),
+        output_path,
+        sep=";",
+        encoding="utf-8-sig",
+    )
+
+
 def run_automatic_flow(
     flow_input: AutomaticFlowInput,
     output_root: str | Path,
@@ -207,6 +312,12 @@ def run_automatic_flow(
         delivery_variance = delivery_root / f"variancia_krigagem_{identifier}.tif"
         shutil.copy2(engine.prediction_original_scale, delivery_prediction)
         shutil.copy2(engine.variance, delivery_variance)
+        delivery_summary = build_delivery_parameter_summary(
+            flow_input.project,
+            flow_input.samples,
+            manifest,
+            delivery_root / "tabela_resumo_parametros_krigagem.csv",
+        )
 
         tracker.begin("Relatorio", "Montando o relatorio consolidado do aplicativo.")
         report = build_technical_report(
@@ -228,7 +339,7 @@ def run_automatic_flow(
         tracker.update("Pacote final", "concluido", "Pacote validado e pronto para download.", 0.0)
         persist()
         technical = _technical_files(engine_root) + [status_path, decisions_path]
-        deliveries = [delivery_prediction, delivery_variance, report]
+        deliveries = [delivery_prediction, delivery_variance, delivery_summary, report]
         package = create_final_package(
             identifier,
             package_root,

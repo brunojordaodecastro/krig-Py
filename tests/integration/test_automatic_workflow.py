@@ -114,11 +114,13 @@ def test_automatic_flow_runs_one_engine_and_builds_audited_package(tmp_path: Pat
     assert manifest["kriging"]["processed_blocks"] >= 1
     assert result.package.zip_path.is_file()
     assert any(path.name.endswith("_escala_original.tif") for path in result.delivery_files)
+    assert any(path.name == "tabela_resumo_parametros_krigagem.csv" for path in result.delivery_files)
     assert any(path.suffix == ".html" for path in result.delivery_files)
     with ZipFile(result.package.zip_path) as archive:
         names = set(archive.namelist())
         packaged_status = archive.read("arquivos_tecnicos/status_fluxo_automatico.csv").decode()
     assert "MANIFESTO.csv" in names
+    assert "entrega/tabela_resumo_parametros_krigagem.csv" in names
     assert packaged_status.startswith("etapa,status,tempo_segundos,memoria_mb,mensagem")
     assert "Pacote final,concluido" in packaged_status
     assert events[0].stage == "Preparacao"

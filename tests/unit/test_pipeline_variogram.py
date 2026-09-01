@@ -3,6 +3,7 @@ import pytest
 
 from kriging_pipeline.variogram import (
     _bin_experimental_variogram,
+    _fit_record,
     _grid_search_fit,
     _gstools_fit,
 )
@@ -35,6 +36,53 @@ def test_unknown_experimental_estimator_is_rejected() -> None:
             maxlag=2.0,
             estimator="desconhecido",
         )
+
+
+def test_fit_record_forces_nugget_sill_ratio_into_configured_bounds() -> None:
+    capped = _fit_record(
+        bin_centers=np.asarray([1.0, 2.0, 3.0]),
+        gamma_values=np.asarray([0.2, 0.5, 0.7]),
+        pairs_per_bin=np.asarray([10, 10, 10]),
+        model="spherical",
+        nugget=0.3,
+        sill=1.0,
+        range_value=3.0,
+        target_nugget_sill_ratio=0.15,
+        target_nugget_sill_penalty_weight=1.0,
+        nugget_sill_ratio_min=0.10,
+        nugget_sill_ratio_max=0.15,
+        nugget_sill_bounds_penalty_weight=25.0,
+        fit_backend="test",
+    )
+    floored = _fit_record(
+        bin_centers=np.asarray([1.0, 2.0, 3.0]),
+        gamma_values=np.asarray([0.2, 0.5, 0.7]),
+        pairs_per_bin=np.asarray([10, 10, 10]),
+        model="spherical",
+        nugget=0.01,
+        sill=1.0,
+        range_value=3.0,
+        target_nugget_sill_ratio=0.15,
+        target_nugget_sill_penalty_weight=1.0,
+        nugget_sill_ratio_min=0.10,
+        nugget_sill_ratio_max=0.15,
+        nugget_sill_bounds_penalty_weight=25.0,
+        fit_backend="test",
+    )
+
+    assert capped["nugget"] == pytest.approx(0.15)
+    assert capped["sill"] == pytest.approx(1.0)
+    assert capped["nugget_sill_ratio"] == pytest.approx(0.15)
+    assert capped["nugget_sill_ratio_within_bounds"] is True
+    assert capped["nugget_sill_ratio_floored"] is False
+    assert capped["nugget_sill_ratio_capped"] is True
+    assert capped["nugget_sill_ratio_forced"] is True
+    assert floored["nugget"] == pytest.approx(0.10)
+    assert floored["nugget_sill_ratio"] == pytest.approx(0.10)
+    assert floored["nugget_sill_ratio_within_bounds"] is True
+    assert floored["nugget_sill_ratio_floored"] is True
+    assert floored["nugget_sill_ratio_capped"] is False
+    assert floored["nugget_sill_ratio_forced"] is True
 
 
 def test_gstools_fit_improves_noisy_variogram_without_unbounded_range() -> None:

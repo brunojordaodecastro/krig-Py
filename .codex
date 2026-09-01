@@ -298,3 +298,17 @@ As fases abaixo estavam registradas no `.codex` do app R antes da separacao defi
 - O timestamp e capturado na thread do worker no momento do callback e aplicado somente ao `job_id` ativo. Nenhum evento adicional e enviado pelo motor.
 - A aba da fila exibe tempo gasto, tempo restante da etapa e tempo restante total. `reactive.invalidate_later(1)` atualiza apenas o painel a cada segundo entre eventos do backend.
 
+[2026-08-28] Trava da razao pepita/patamar
+
+- O motor ativo passa a tratar `nugget_sill_ratio_min` e `nugget_sill_ratio_max` como limites rigidos, nao apenas penalizacao de ranking.
+- Quando um ajuste teorico retorna pepita fora da faixa configurada, a pepita e ajustada para `patamar * limite` antes de calcular curva ajustada, SSE, ranking, validacao cruzada, krigagem, manifesto e relatorios.
+- O App Py configura a faixa metodologica como `0.10` a `0.15`, com alvo `0.15`, conforme orientacao do professor.
+- O manifesto/metricas registram `nugget_sill_ratio_floored`, `nugget_sill_ratio_capped` e `nugget_sill_ratio_forced` para indicar quando a trava foi aplicada.
+- Teste focado validou que um ajuste com razao `0.30` e gravado como `0.15`, e um ajuste com razao `0.01` e gravado como `0.10`.
+
+[2026-08-28] Resumo rapido de parametros na entrega
+
+- Cada pacote final passa a incluir `entrega/tabela_resumo_parametros_krigagem.csv`.
+- O CSV segue o formato de validacao rapida usado pelo laboratorio: separador `;`, decimal com virgula e colunas para grupo, UF, municipios, modelo, pepita, patamar, alcance, razao C0/patamar, SSE, AIC, RMSE/R2 da validacao cruzada, CRS e amostras.
+- UF e quantidade de municipios sao inferidos das colunas de entrada quando houver `uf`/`sg_uf` ou codigos municipais IBGE como `cd_mun`.
+- O arquivo entra em `delivery_files`, no ZIP final e no `MANIFESTO.csv` com MD5 como os demais produtos de entrega.

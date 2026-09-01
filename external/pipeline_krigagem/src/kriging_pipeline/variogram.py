@@ -113,6 +113,28 @@ def _validate_nugget_bounds(
             raise ValueError("nugget_sill_ratio_min nao pode ser maior que nugget_sill_ratio_max.")
 
 
+def _apply_nugget_ratio_bounds(
+    nugget: float,
+    sill: float,
+    nugget_sill_ratio_min: float | None,
+    nugget_sill_ratio_max: float | None,
+) -> tuple[float, bool, bool]:
+    if sill <= 0.0:
+        return float(nugget), False, False
+    bounded_nugget = float(nugget)
+    floored = False
+    capped = False
+    if nugget_sill_ratio_min is not None:
+        minimum_nugget = float(sill) * float(nugget_sill_ratio_min)
+        floored = bounded_nugget < minimum_nugget
+        bounded_nugget = max(bounded_nugget, minimum_nugget)
+    if nugget_sill_ratio_max is not None:
+        maximum_nugget = float(sill) * float(nugget_sill_ratio_max)
+        capped = bounded_nugget > maximum_nugget
+        bounded_nugget = min(bounded_nugget, maximum_nugget)
+    return bounded_nugget, floored, capped
+
+
 def _fit_record(
     bin_centers: np.ndarray,
     gamma_values: np.ndarray,
@@ -129,6 +151,12 @@ def _fit_record(
     fit_backend: str,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    nugget, nugget_sill_ratio_floored, nugget_sill_ratio_capped = _apply_nugget_ratio_bounds(
+        nugget,
+        sill,
+        nugget_sill_ratio_min,
+        nugget_sill_ratio_max,
+    )
     fitted = evaluate_variogram_model(bin_centers, model, nugget, sill, range_value)
     residuals = gamma_values - fitted
     weights = np.maximum(pairs_per_bin.astype(float), 1.0)
@@ -177,6 +205,9 @@ def _fit_record(
         "nugget_sill_ratio_min": nugget_sill_ratio_min,
         "nugget_sill_ratio_max": nugget_sill_ratio_max,
         "nugget_sill_ratio_within_bounds": within_bounds,
+        "nugget_sill_ratio_floored": nugget_sill_ratio_floored,
+        "nugget_sill_ratio_capped": nugget_sill_ratio_capped,
+        "nugget_sill_ratio_forced": nugget_sill_ratio_floored or nugget_sill_ratio_capped,
         "fit_backend": fit_backend,
     }
     if extra:
@@ -490,6 +521,9 @@ def fit_variogram(
             "nugget_sill_ratio_min": best["nugget_sill_ratio_min"],
             "nugget_sill_ratio_max": best["nugget_sill_ratio_max"],
             "nugget_sill_ratio_within_bounds": best["nugget_sill_ratio_within_bounds"],
+            "nugget_sill_ratio_floored": best["nugget_sill_ratio_floored"],
+            "nugget_sill_ratio_capped": best["nugget_sill_ratio_capped"],
+            "nugget_sill_ratio_forced": best["nugget_sill_ratio_forced"],
             "fit_backend": best["fit_backend"],
             "r2": best.get("r2"),
             "use_nugget": bool(use_nugget),

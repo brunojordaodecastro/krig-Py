@@ -358,7 +358,7 @@ def run_lab_engine(
             "target_nugget_sill_ratio": 0.15,
             "target_nugget_sill_penalty_weight": 1.0,
             "nugget_sill_ratio_min": 0.10,
-            "nugget_sill_ratio_max": 0.20,
+            "nugget_sill_ratio_max": 0.15,
             "nugget_sill_bounds_penalty_weight": 25.0,
             "candidate_models": _model_names(app_config.automatic_flow.models),
         },

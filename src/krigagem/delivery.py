@@ -47,14 +47,20 @@ def write_text_atomic(text: str, path: str | Path) -> Path:
         temporary.unlink(missing_ok=True)
 
 
-def write_csv_atomic(frame: pd.DataFrame, path: str | Path) -> Path:
+def write_csv_atomic(
+    frame: pd.DataFrame,
+    path: str | Path,
+    *,
+    encoding: str = "utf-8",
+    **to_csv_options: object,
+) -> Path:
     if not isinstance(frame, pd.DataFrame):
         raise TypeError("O conteudo CSV deve ser um DataFrame.")
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = _temporary_path(destination, ".csv")
     try:
-        frame.to_csv(temporary, index=False, encoding="utf-8")
+        frame.to_csv(temporary, index=False, encoding=encoding, **to_csv_options)
         os.replace(temporary, destination)
         return destination
     finally:
