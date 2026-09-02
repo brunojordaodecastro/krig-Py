@@ -12,6 +12,8 @@ from krigagem.ui.processing_queue import (
     compact_result_and_cleanup,
     create_queue_job,
     execute_queue_job,
+    package_selected_queue_results,
+    remove_queue_jobs,
 )
 from krigagem.ui.uploads import StagedUpload
 from krigagem.workflow import AutomaticFlowResult
@@ -141,6 +143,102 @@ def test_failed_job_cleanup_removes_workspace_and_collects_memory(tmp_path: Path
     cleanup_failed_job(job)
 
     assert not job.workspace.exists()
+    assert collections == [True]
+
+
+def test_package_selected_queue_results_builds_one_valid_archive(tmp_path: Path) -> None:
+    packages = []
+    for project in ("Municipio A", "Municipio B"):
+        package_root = tmp_path / project / "pacote_final"
+        package_root.mkdir(parents=True)
+        zip_path = package_root / f"pacote_{project[-1].casefold()}.zip"
+        zip_path.write_text(project, encoding="utf-8")
+        package = FinalPackage(
+            zip_path,
+            package_root / "MANIFESTO.csv",
+            package_root / "LEIA_ME.txt",
+            package_root / "AMBIENTE_PYTHON.txt",
+            pd.DataFrame(),
+        )
+        result = SimpleNamespace(success=True, package=package)
+        packages.append(SimpleNamespace(project=project, result=result))
+
+    archive_path = package_selected_queue_results(tuple(packages), tmp_path / "downloads")
+
+    assert archive_path.is_file()
+    from zipfile import ZipFile
+
+    with ZipFile(archive_path) as archive:
+        assert archive.testzip() is None
+        assert archive.namelist() == [
+            "01_municipio_a/pacote_a.zip",
+            "02_municipio_b/pacote_b.zip",
+        ]
+
+
+def test_remove_queue_jobs_preserves_running_and_cleans_completed_package(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _staged(tmp_path / "current", "municipio.gpkg")
+    pending = create_queue_job(
+        samples=source,
+        mask=None,
+        project="Pendente",
+        variable="valor",
+        sample_layer="amostras",
+        mask_layer=None,
+        configuration=load_config(),
+        session_root=tmp_path / "session",
+        job_id="pending",
+    )
+    running = create_queue_job(
+        samples=source,
+        mask=None,
+        project="Rodando",
+        variable="valor",
+        sample_layer="amostras",
+        mask_layer=None,
+        configuration=load_config(),
+        session_root=tmp_path / "session",
+        job_id="running",
+    ).start(1.0)
+    package_root = tmp_path / "results" / "completed"
+    package_root.mkdir(parents=True)
+    zip_path = package_root / "pacote.zip"
+    zip_path.write_text("pacote", encoding="utf-8")
+    package = FinalPackage(
+        zip_path,
+        package_root / "MANIFESTO.csv",
+        package_root / "LEIA_ME.txt",
+        package_root / "AMBIENTE_PYTHON.txt",
+        pd.DataFrame(),
+    )
+    completed = create_queue_job(
+        samples=source,
+        mask=None,
+        project="Concluido",
+        variable="valor",
+        sample_layer="amostras",
+        mask_layer=None,
+        configuration=load_config(),
+        session_root=tmp_path / "session",
+        job_id="completed",
+    ).finish(SimpleNamespace(success=True, package=package), 2.0)
+    collections: list[bool] = []
+    monkeypatch.setattr("krigagem.ui.processing_queue.gc.collect", lambda: collections.append(True))
+
+    remaining, removed, kept_running = remove_queue_jobs(
+        (pending, running, completed),
+        {"pending", "running", "completed"},
+        active_job_id="running",
+    )
+
+    assert [job.id for job in remaining] == ["running"]
+    assert removed == 2
+    assert kept_running == 1
+    assert not pending.workspace.exists()
+    assert running.workspace.exists()
+    assert not package_root.exists()
     assert collections == [True]
 
 

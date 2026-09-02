@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from enum import StrEnum
 import gc
 from pathlib import Path
+import re
 import shutil
 from typing import TYPE_CHECKING, Any, Callable
+import unicodedata
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from krigagem.domain import AppConfig
 from krigagem.ui.eta import EtaState
@@ -22,6 +26,11 @@ class QueueStatus(StrEnum):
     RUNNING = "Em execucao"
     COMPLETED = "Concluido"
     ERROR = "Erro"
+
+
+def _archive_identifier(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9_]+", "_", normalized.casefold()).strip("_") or "resultado"
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +201,64 @@ def compact_result_and_cleanup(
 def cleanup_failed_job(job: QueueJob) -> None:
     shutil.rmtree(job.workspace, ignore_errors=True)
     gc.collect()
+
+
+def package_selected_queue_results(jobs: tuple[QueueJob, ...], output_directory: str | Path) -> Path:
+    ready = [
+        job for job in jobs
+        if job.result is not None and job.result.success and job.result.package is not None
+    ]
+    if not ready:
+        raise ValueError("Nenhum item concluido selecionado para download.")
+
+    destination = Path(output_directory)
+    destination.mkdir(parents=True, exist_ok=True)
+    archive_path = destination / (
+        f"pacotes_krigagem_selecionados_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    )
+    used_names: set[str] = set()
+    with ZipFile(archive_path, "w", compression=ZIP_DEFLATED, compresslevel=6) as archive:
+        for index, job in enumerate(ready, start=1):
+            package_path = job.result.package.zip_path
+            folder = _archive_identifier(f"{index:02d}_{job.project}")
+            archive_name = f"{folder}/{package_path.name}"
+            suffix = 2
+            while archive_name.casefold() in used_names:
+                archive_name = f"{folder}_{suffix}/{package_path.name}"
+                suffix += 1
+            used_names.add(archive_name.casefold())
+            archive.write(package_path, archive_name)
+
+    with ZipFile(archive_path) as archive:
+        invalid_member = archive.testzip()
+    if invalid_member is not None:
+        raise RuntimeError("A validacao do ZIP dos selecionados falhou.")
+    return archive_path
+
+
+def remove_queue_jobs(
+    jobs: tuple[QueueJob, ...],
+    selected_ids: set[str],
+    active_job_id: str | None = None,
+) -> tuple[tuple[QueueJob, ...], int, int]:
+    removed = 0
+    kept_running = 0
+    remaining: list[QueueJob] = []
+    for job in jobs:
+        if job.id not in selected_ids:
+            remaining.append(job)
+            continue
+        if job.status is QueueStatus.RUNNING or job.id == active_job_id:
+            remaining.append(job)
+            kept_running += 1
+            continue
+        shutil.rmtree(job.workspace, ignore_errors=True)
+        if job.result is not None and job.result.package is not None:
+            shutil.rmtree(job.result.package.zip_path.parent, ignore_errors=True)
+        removed += 1
+    if removed:
+        gc.collect()
+    return tuple(remaining), removed, kept_running
 
 
 def execute_queue_job(

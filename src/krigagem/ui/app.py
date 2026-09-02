@@ -59,6 +59,8 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         QueueStatus,
         create_queue_job,
         execute_queue_job,
+        package_selected_queue_results,
+        remove_queue_jobs,
     )
     from krigagem.ui.eta import format_duration
 
@@ -78,6 +80,7 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
     result_value = reactive.Value(None)
     queue_state = reactive.Value(())
     selected_job_id = reactive.Value(None)
+    selected_job_ids = reactive.Value(())
     active_job_id = reactive.Value(None)
     active_job_live = reactive.Value(None)
     running = reactive.Value(False)
@@ -102,6 +105,22 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         if live is not None and live.id == identifier:
             return live
         return _find_queue_job(identifier)
+
+    def _selected_queue_jobs() -> tuple[QueueJob, ...]:
+        jobs_by_id = {
+            job.id: _visible_queue_job(job.id) or job
+            for job in queue_state.get()
+        }
+        return tuple(
+            job for identifier in selected_job_ids.get()
+            if (job := jobs_by_id.get(identifier)) is not None
+        )
+
+    def _selected_completed_jobs() -> tuple[QueueJob, ...]:
+        return tuple(
+            job for job in _selected_queue_jobs()
+            if job.result is not None and job.result.success and job.result.package is not None
+        )
 
     def _select_queue_job(job: QueueJob) -> None:
         selected_job_id.set(job.id)
@@ -818,12 +837,35 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
             class_="eta-panel",
         )
 
-    @render.data_frame
-    def queue_table() -> render.DataGrid:
+    @render.ui
+    def queue_table() -> Any:
         req(input.main_nav() == "queue")
-        import pandas as pd
 
         jobs: tuple[QueueJob, ...] = queue_state.get()
+        if not jobs:
+            return ui.div(
+                ui.tags.table(
+                    ui.tags.thead(
+                        ui.tags.tr(
+                            ui.tags.th("Nome do Arquivo"),
+                            ui.tags.th("Projeto"),
+                            ui.tags.th("Status"),
+                            ui.tags.th("Tempo de Execucao"),
+                        )
+                    ),
+                    ui.tags.tbody(
+                        ui.tags.tr(
+                            ui.tags.td("-"),
+                            ui.tags.td("Nenhum item adicionado"),
+                            ui.tags.td(QueueStatus.PENDING.value),
+                            ui.tags.td("-"),
+                        )
+                    ),
+                    class_="queue-table",
+                ),
+                class_="queue-table-wrap",
+            )
+
         rows = []
         now = perf_counter()
         for job in jobs:
@@ -831,49 +873,101 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
             if job.status is QueueStatus.RUNNING and job.started_at is not None:
                 elapsed = max(now - job.started_at, 0.0)
             rows.append(
-                {
-                    "Nome do Arquivo": job.file_name,
-                    "Projeto": job.project,
-                    "Status": job.status.value,
-                    "Tempo de Execucao": "-" if elapsed is None else f"{elapsed:.1f} s",
-                }
+                ui.tags.tr(
+                    ui.tags.td(
+                        ui.input_checkbox(
+                            f"queue_select_{job.id}",
+                            ui.span(f"Selecionar {job.project}", class_="sr-only"),
+                            value=job.id in selected_job_ids.get(),
+                        ),
+                        class_="queue-select-cell",
+                    ),
+                    ui.tags.td(job.file_name),
+                    ui.tags.td(job.project),
+                    ui.tags.td(job.status.value),
+                    ui.tags.td("-" if elapsed is None else f"{elapsed:.1f} s"),
+                    class_="queue-row-selected" if job.id in selected_job_ids.get() else "",
+                )
             )
-        if not rows:
-            rows.append(
-                {
-                    "Nome do Arquivo": "-",
-                    "Projeto": "Nenhum item adicionado",
-                    "Status": QueueStatus.PENDING.value,
-                    "Tempo de Execucao": "-",
-                }
-            )
-        return render.DataGrid(
-            pd.DataFrame(rows),
-            width="100%",
-            height="360px",
-            summary=False,
-            selection_mode="row" if jobs else "none",
+        return ui.div(
+            ui.tags.table(
+                ui.tags.thead(
+                    ui.tags.tr(
+                        ui.tags.th(
+                            ui.input_checkbox(
+                                "queue_select_all",
+                                ui.span("Selecionar todos", class_="sr-only"),
+                                value=False,
+                            ),
+                            class_="queue-select-cell",
+                        ),
+                        ui.tags.th("Nome do Arquivo"),
+                        ui.tags.th("Projeto"),
+                        ui.tags.th("Status"),
+                        ui.tags.th("Tempo de Execucao"),
+                    )
+                ),
+                ui.tags.tbody(*rows),
+                class_="queue-table",
+            ),
+            class_="queue-table-wrap",
         )
 
     @reactive.effect
-    def _queue_row_selected() -> None:
-        selection = queue_table.cell_selection()
-        if selection is None:
-            return
-        rows = tuple(selection.get("rows", ()))
+    @reactive.event(input.queue_select_all)
+    def _queue_select_all_changed() -> None:
         jobs: tuple[QueueJob, ...] = queue_state.get()
-        if rows and 0 <= rows[0] < len(jobs):
-            _select_queue_job(jobs[rows[0]])
+        if not jobs:
+            return
+        checked = bool(input.queue_select_all())
+        for job in jobs:
+            ui.update_checkbox(f"queue_select_{job.id}", value=checked, session=session)
+
+    @reactive.effect
+    def _queue_checkbox_selected() -> None:
+        jobs: tuple[QueueJob, ...] = queue_state.get()
+        selected = []
+        for job in jobs:
+            try:
+                checked = bool(input[f"queue_select_{job.id}"]())
+            except Exception:
+                checked = False
+            if checked:
+                selected.append(job)
+        selected_ids = tuple(job.id for job in selected)
+        selected_job_ids.set(selected_ids)
+        if selected:
+            _select_queue_job(selected[0])
+        else:
+            selected_job_id.set(None)
+            result_value.set(None)
 
     @render.ui
     def queue_selection_summary() -> Any:
-        selected = _visible_queue_job(selected_job_id.get())
-        if selected is None:
+        selected_jobs = _selected_queue_jobs()
+        if not selected_jobs:
             return ui.div(
                 ui.strong("Nenhum item selecionado"),
                 ui.span("A fila sera preenchida a partir da pagina Configurar."),
                 class_="queue-selection",
             )
+        if len(selected_jobs) > 1:
+            counts = {
+                status: sum(job.status is status for job in selected_jobs)
+                for status in QueueStatus
+            }
+            ready = len(_selected_completed_jobs())
+            return ui.div(
+                ui.strong(f"{len(selected_jobs)} itens selecionados"),
+                ui.span(
+                    f"{ready} concluidos para baixar; "
+                    f"{counts[QueueStatus.PENDING]} pendentes; "
+                    f"{counts[QueueStatus.RUNNING]} em execucao; "
+                    f"{counts[QueueStatus.ERROR]} com erro."
+                ),
+                class_="queue-selection",
+            )
+        selected = selected_jobs[0]
         detail = selected.message or selected.stage
         percent = max(0, min(int(selected.progress_percent), 100))
         return ui.div(
@@ -898,13 +992,38 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
 
     @render.ui
     def queue_selected_actions() -> Any:
-        selected = _visible_queue_job(selected_job_id.get())
-        if selected is None or selected.result is None:
+        selected_jobs = _selected_queue_jobs()
+        if not selected_jobs:
             return None
-        return ui.input_action_button(
-            "open_selected_result",
-            "Abrir resultado selecionado",
-            class_="btn queue-result-action",
+        ready_count = len(_selected_completed_jobs())
+        actions = []
+        if ready_count:
+            actions.append(
+                ui.download_button(
+                    "download_selected_packages",
+                    f"Baixar selecionados ({ready_count})",
+                    class_="btn queue-result-action queue-download-action",
+                )
+            )
+        actions.append(
+            ui.input_action_button(
+                "remove_selected_jobs",
+                f"Remover selecionados ({len(selected_jobs)})",
+                class_="btn queue-result-action queue-remove-action",
+            )
+        )
+        if len(selected_jobs) == 1 and selected_jobs[0].result is not None:
+            actions.insert(
+                0,
+                ui.input_action_button(
+                    "open_selected_result",
+                    "Abrir resultado selecionado",
+                    class_="btn queue-result-action",
+                ),
+            )
+        return ui.div(
+            *actions,
+            class_="queue-actions",
         )
 
     @reactive.effect
@@ -915,6 +1034,44 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
             return
         result_value.set(selected.result)
         ui.update_navset("main_nav", selected="results", session=session)
+
+    @reactive.effect
+    @reactive.event(input.remove_selected_jobs)
+    def _remove_selected_jobs() -> None:
+        ids = set(selected_job_ids.get())
+        if not ids:
+            return
+        updated_jobs, removed, kept_running = remove_queue_jobs(
+            queue_state.get(),
+            ids,
+            active_job_id.get(),
+        )
+        queue_state.set(updated_jobs)
+        remaining_selected = tuple(
+            identifier for identifier in selected_job_ids.get()
+            if any(job.id == identifier for job in updated_jobs)
+        )
+        selected_job_ids.set(remaining_selected)
+        if selected_job_id.get() in ids and selected_job_id.get() not in remaining_selected:
+            if remaining_selected:
+                _select_queue_job(next(job for job in updated_jobs if job.id == remaining_selected[0]))
+            else:
+                selected_job_id.set(None)
+                result_value.set(None)
+        if removed or kept_running:
+            message = f"{removed} item(ns) removido(s)."
+            if kept_running:
+                message += f" {kept_running} em execucao mantido(s)."
+            ui.notification_show(message, type="message", duration=6, session=session)
+
+    @render.download(
+        filename="pacotes_krigagem_selecionados.zip",
+        media_type="application/zip",
+    )
+    def download_selected_packages() -> str:
+        selected = _selected_completed_jobs()
+        req(selected)
+        return str(package_selected_queue_results(selected, session_root / "queue_downloads"))
 
     @render.ui
     def results_header() -> Any:

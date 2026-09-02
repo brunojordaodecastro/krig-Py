@@ -44,11 +44,14 @@ def test_shiny_app_imports_with_expected_navigation_and_outputs() -> None:
     ]
     assert "Fila de Processamento" in html
     assert "queue_table" in html
+    assert "output_data_frame(\"queue_table\")" not in html
     assert "queue_selection_summary" in html
     assert "stage_timeline" in html
     assert "execution_progress" in html
     assert "download_actions" in html
     assert "download_package" in server_source
+    assert "download_selected_packages" in server_source
+    assert "remove_selected_jobs" in server_source
     assert "reactive.extended_task" in server_source
     assert "update_navset" in server_source
     assert "update_navs(" not in server_source
@@ -72,9 +75,16 @@ def test_shiny_app_imports_with_expected_navigation_and_outputs() -> None:
     assert "gc.collect()" in queue_source
     assert "from krigagem.delivery import FinalPackage" not in queue_source.split("if TYPE_CHECKING", 1)[0]
     assert "copy_staged_upload" not in queue_source.split("def create_queue_job", 1)[0]
-    assert "selection_mode=\"row\"" in server_source
+    assert "queue_select_all" in server_source
+    assert "queue_select_" in server_source
+    assert "selection_mode=\"row\"" not in server_source
+    assert "package_selected_queue_results" in queue_source
+    assert "remove_queue_jobs" in queue_source
     assert "--navy-950" in styles
     assert ".brand-logo" in styles
+    assert ".queue-table-wrap" in styles
+    assert ".queue-select-cell" in styles
+    assert ".queue-actions" in styles
     assert ".execution-progress-track" in styles
     assert ".queue-progress-fill" in styles
     assert "#queue_eta_panel.recalculating" in styles

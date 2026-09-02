@@ -382,7 +382,7 @@ def _queue_page() -> Any:
                 ui.h2("Municipios enviados"),
                 class_="card-heading",
             ),
-            ui.output_data_frame("queue_table"),
+            ui.output_ui("queue_table"),
             class_="content-card queue-table-card reveal reveal-2",
         ),
         ui.div(
