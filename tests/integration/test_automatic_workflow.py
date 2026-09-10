@@ -4,6 +4,7 @@ from zipfile import ZipFile
 
 import geopandas as gpd
 import numpy as np
+import pytest
 
 from krigagem.config import load_config
 from krigagem.ui.processing_queue import create_queue_job, execute_queue_job
@@ -85,8 +86,10 @@ def test_automatic_flow_runs_one_engine_and_builds_audited_package(tmp_path: Pat
         "Transformacao para modelagem",
         "Numero de vizinhos k",
         "Cutoff e numero de classes",
-        "Modelo selecionado pelo ajuste",
-        "Modelo de menor RMSE",
+        "Distancia maxima do semivariograma",
+        "Tamanho do passo do semivariograma",
+        "Modelo selecionado pela validacao cruzada",
+        "Modelo final validado",
         "Correcao de vies e anisotropia",
         "Mascara e resolucao",
         "Vizinhanca e processamento raster",
@@ -100,8 +103,25 @@ def test_automatic_flow_runs_one_engine_and_builds_audited_package(tmp_path: Pat
     assert validation["seed"] == _fast_config().cross_validation.seed
     assert len(validation["models"]) == 3
     assert all("rmse" in model for model in validation["models"])
-    assert manifest["variogram"]["selection_method"] == "weighted_variogram_fit"
+    assert manifest["variogram"]["selection_method"] == "spatial_kfold"
+    assert manifest["variogram"]["best_model"] == validation["best_model"]
     assert manifest["variogram"]["cross_validation_best_model"] == validation["best_model"]
+    maxlag_row = result.decisions.loc[
+        result.decisions["decisao"] == "Distancia maxima do semivariograma"
+    ].iloc[0]
+    assert maxlag_row["valor"].endswith(" m")
+    assert float(str(maxlag_row["valor"]).removesuffix(" m")) == pytest.approx(
+        manifest["variogram"]["experimental"]["maxlag"],
+        abs=0.001,
+    )
+    lag_step_row = result.decisions.loc[
+        result.decisions["decisao"] == "Tamanho do passo do semivariograma"
+    ].iloc[0]
+    assert lag_step_row["valor"].endswith(" m (calculado)")
+    assert float(str(lag_step_row["valor"]).removesuffix(" m (calculado)")) == pytest.approx(
+        manifest["variogram"]["experimental"]["lag_step_m"],
+        abs=0.001,
+    )
     assert max(model["coverage_pct"] for model in validation["models"]) >= 80
     assert manifest["kriging"]["block_size"] == 50
     assert manifest["kriging"]["workers"] == 1

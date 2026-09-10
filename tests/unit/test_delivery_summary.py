@@ -29,8 +29,21 @@ def test_delivery_parameter_summary_matches_quick_validation_csv_format(tmp_path
             },
         },
         "cross_validation": {
-            "rmse": 0.3293196865359886,
-            "r2": 0.7783668411012226,
+            "best_model": "exponential",
+            "rmse": 0.1111111111111111,
+            "r2": 0.2222222222222222,
+            "models": [
+                {
+                    "model": "spherical",
+                    "rmse": 0.3293196865359886,
+                    "r2": 0.7783668411012226,
+                },
+                {
+                    "model": "exponential",
+                    "rmse": 0.1111111111111111,
+                    "r2": 0.2222222222222222,
+                },
+            ],
         },
     }
 

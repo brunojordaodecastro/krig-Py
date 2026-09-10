@@ -85,8 +85,8 @@ def test_experimental_variogram_grid_matches_gstat_reference() -> None:
     cutoff = define_cutoff(distance_maximum, "terco")
     result = calculate_experimental_variogram(
         prepared,
+        cutoff / 15,
         cutoff,
-        15,
         "valor",
         "valor",
         executed_at="2026-08-13 12:00:00",

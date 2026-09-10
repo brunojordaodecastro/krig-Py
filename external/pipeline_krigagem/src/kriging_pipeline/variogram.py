@@ -6,22 +6,19 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.spatial.distance import pdist
 
 
 _LOCAL_GSTOOLS_SRC = Path(r"E:\Users\LabFSG\Downloads\GSTools-main (2)\GSTools-main\src")
 
 
 def _pairwise_distances(coordinates: np.ndarray) -> np.ndarray:
-    diffs = coordinates[:, None, :] - coordinates[None, :, :]
-    distances = np.sqrt(np.sum(diffs * diffs, axis=2))
-    upper = np.triu_indices(len(coordinates), k=1)
-    return distances[upper]
+    return pdist(np.asarray(coordinates, dtype=float), metric="euclidean")
 
 
 def _pairwise_semivariance(values: np.ndarray) -> np.ndarray:
-    diffs = values[:, None] - values[None, :]
-    upper = np.triu_indices(len(values), k=1)
-    return 0.5 * np.square(diffs[upper])
+    differences = pdist(np.asarray(values, dtype=float)[:, None], metric="euclidean")
+    return 0.5 * np.square(differences)
 
 
 def _resolve_maxlag(distances: np.ndarray, maxlag: str | float | int | None) -> float:
@@ -45,26 +42,50 @@ def _bin_experimental_variogram(
     n_lags: int,
     maxlag: float,
     estimator: str = "matheron",
+    lag_step_m: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     estimator_name = str(estimator).strip().lower()
     if estimator_name not in {"matheron", "cressie"}:
         raise ValueError(f"Estimador de semivariograma nao suportado: {estimator}")
 
-    edges = np.linspace(0.0, maxlag, n_lags + 1)
+    valid = (
+        np.isfinite(distances)
+        & np.isfinite(semivariances)
+        & (distances > 0)
+        & (distances <= float(maxlag))
+    )
+    distances = distances[valid]
+    semivariances = semivariances[valid]
+
+    if lag_step_m is None:
+        edges = np.linspace(0.0, maxlag, n_lags + 1)
+    else:
+        step = float(lag_step_m)
+        if not np.isfinite(step) or step <= 0:
+            raise ValueError("lag_step_m deve ser positivo e finito.")
+        class_ratio = float(maxlag) / step
+        rounded_ratio = round(class_ratio)
+        exact_classes = int(
+            rounded_ratio
+            if np.isclose(class_ratio, rounded_ratio, rtol=1e-12, atol=1e-12)
+            else class_ratio
+        )
+        if exact_classes < 1:
+            raise ValueError("lag_step_m deve ser menor ou igual a maxlag.")
+        edges = np.arange(exact_classes, dtype=float) * step
+        edges = np.append(edges, float(maxlag))
     bin_centers: list[float] = []
     gamma_values: list[float] = []
     pairs_per_bin: list[int] = []
 
-    for start, end in zip(edges[:-1], edges[1:]):
-        if end == edges[-1]:
-            mask = (distances >= start) & (distances <= end)
-        else:
-            mask = (distances >= start) & (distances < end)
+    bin_indices = np.digitize(distances, edges[1:-1], right=False)
+    for index in range(len(edges) - 1):
+        mask = bin_indices == index
         if not np.any(mask):
             continue
         bin_semivariances = semivariances[mask]
         pair_count = int(np.sum(mask))
-        bin_centers.append(float((start + end) / 2.0))
+        bin_centers.append(float(np.mean(distances[mask])))
         if estimator_name == "cressie":
             correction = 0.457 + 0.494 / pair_count + 0.045 / pair_count**2
             root_absolute_differences = np.power(2.0 * bin_semivariances, 0.25)
@@ -249,6 +270,39 @@ def _engine_range_from_gstools(model: str, len_scale: float) -> float:
     return float(len_scale)
 
 
+def _empirical_nugget_guess(
+    bin_centers: np.ndarray,
+    gamma_values: np.ndarray,
+    pairs_per_bin: np.ndarray,
+) -> float:
+    valid = (
+        np.isfinite(bin_centers)
+        & np.isfinite(gamma_values)
+        & np.isfinite(pairs_per_bin)
+        & (gamma_values >= 0)
+        & (pairs_per_bin > 0)
+    )
+    if not np.any(valid):
+        return 1e-12
+
+    order = np.argsort(bin_centers[valid])
+    distances = bin_centers[valid][order][:3]
+    gamma = gamma_values[valid][order][:3]
+    weights = np.sqrt(pairs_per_bin[valid][order][:3].astype(float))
+    positive = gamma[gamma > 0]
+    scale = float(max(np.nanmax(gamma_values[valid]), np.nanmean(gamma_values[valid]), 1e-6))
+    fallback = float(np.min(positive)) if len(positive) else scale * 1e-6
+    estimate = fallback
+    if len(distances) >= 2 and np.ptp(distances) > 0:
+        design = np.column_stack((np.ones(len(distances)), distances))
+        weighted_design = design * weights[:, None]
+        weighted_gamma = gamma * weights
+        intercept = float(np.linalg.lstsq(weighted_design, weighted_gamma, rcond=None)[0][0])
+        if np.isfinite(intercept) and intercept > 0:
+            estimate = intercept
+    return float(np.clip(estimate, scale * 1e-9, scale * 0.8))
+
+
 def _gstools_fit(
     bin_centers: np.ndarray,
     gamma_values: np.ndarray,
@@ -274,7 +328,7 @@ def _gstools_fit(
     candidates: list[dict[str, Any]] = []
     sill_guess = float(max(np.nanmax(gamma_values), np.nanmean(gamma_values), 1e-6))
     nugget_guess = (
-        float(min(max(np.nanmin(gamma_values), 0.0), sill_guess * 0.8))
+        _empirical_nugget_guess(bin_centers, gamma_values, pairs_per_bin)
         if use_nugget
         else 0.0
     )
@@ -282,6 +336,11 @@ def _gstools_fit(
     max_distance = float(max(np.nanmax(bin_centers), 1e-6))
     min_step = float(max(np.nanmin(np.diff(bin_centers)), max_distance / 100.0, 1e-6))
     sill_upper = float(max(np.nanmax(gamma_values) * 3.0, sill_guess * 2.0, 1e-6))
+    nugget_floor = (
+        max(nugget_guess * 1e-6, sill_guess * 1e-12, 1e-12)
+        if use_nugget
+        else 0.0
+    )
     weights = np.sqrt(np.maximum(pairs_per_bin.astype(float), 1.0))
 
     for model_name in candidate_models:
@@ -301,7 +360,7 @@ def _gstools_fit(
             )
             model.set_arg_bounds(
                 var=(1e-12, sill_upper),
-                nugget=(0.0, sill_upper * 0.95),
+                nugget=(nugget_floor, sill_upper * 0.95),
                 len_scale=(len_lower, len_upper),
             )
             _, _, r2_score = model.fit_variogram(
@@ -313,7 +372,7 @@ def _gstools_fit(
                 return_r2=True,
                 nugget=use_nugget,
             )
-            nugget = float(max(model.nugget, 0.0))
+            nugget = float(max(model.nugget, nugget_floor))
             sill = float(max(model.sill, nugget + 1e-12))
             range_value = _engine_range_from_gstools(model_name, model.len_scale)
             if not all(np.isfinite(value) for value in (nugget, sill, range_value)):
@@ -359,13 +418,18 @@ def _grid_search_fit(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     _validate_nugget_bounds(nugget_sill_ratio_min, nugget_sill_ratio_max)
 
-    sill_guess = float(max(np.nanmax(gamma_values), np.nanvar(gamma_values), 1e-6))
+    sill_guess = float(max(np.nanmax(gamma_values), np.nanmean(gamma_values), 1e-6))
     range_guess = float(max(np.nanmax(bin_centers), 1e-6))
-    nugget_fracs = (
-        [0.0, 0.02, 0.05, 0.1, 0.12, 0.15, 0.18, 0.2, 0.25, 0.3]
-        if use_nugget
-        else [0.0]
-    )
+    if use_nugget:
+        empirical_nugget = _empirical_nugget_guess(
+            bin_centers, gamma_values, pairs_per_bin
+        )
+        empirical_fraction = float(np.clip(empirical_nugget / sill_guess, 1e-9, 0.95))
+        nugget_fracs = sorted(
+            {empirical_fraction, 0.01, 0.02, 0.05, 0.1, 0.12, 0.15, 0.18, 0.2, 0.25, 0.3, 0.5, 0.8}
+        )
+    else:
+        nugget_fracs = [0.0]
     sill_scales = [0.6, 0.8, 1.0, 1.2, 1.5]
     range_scales = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
@@ -415,6 +479,7 @@ def fit_variogram(
     n_lags: int,
     maxlag: str | float | int | None,
     candidate_models: list[str],
+    lag_step_m: float | None = None,
     target_nugget_sill_ratio: float | None = None,
     target_nugget_sill_penalty_weight: float = 0.0,
     nugget_sill_ratio_min: float | None = None,
@@ -436,6 +501,24 @@ def fit_variogram(
         raise ValueError("Nao ha pares validos para o semivariograma experimental.")
 
     resolved_maxlag = _resolve_maxlag(distances, maxlag)
+    resolved_lag_step = None
+    if lag_step_m is not None:
+        resolved_lag_step = float(lag_step_m)
+        if not np.isfinite(resolved_lag_step) or resolved_lag_step <= 0:
+            raise ValueError("O tamanho do passo do semivariograma deve ser positivo.")
+        if resolved_lag_step >= resolved_maxlag:
+            raise ValueError("O tamanho do passo deve ser menor que a distancia maxima do semivariograma.")
+        class_ratio = resolved_maxlag / resolved_lag_step
+        rounded_ratio = round(class_ratio)
+        derived_lags = int(
+            rounded_ratio
+            if np.isclose(class_ratio, rounded_ratio, rtol=1e-12, atol=1e-12)
+            else class_ratio
+        )
+        if derived_lags > 1000:
+            raise ValueError(
+                "O tamanho do passo gera mais de 1000 classes; aumente o passo ou reduza o cutoff."
+            )
     filtered_mask = distances <= resolved_maxlag
     distances = distances[filtered_mask]
     semivariances = semivariances[filtered_mask]
@@ -443,16 +526,29 @@ def fit_variogram(
     bin_centers = np.array([])
     gamma_values = np.array([])
     pairs_per_bin = np.array([])
-    for lag_count in range(n_lags, 1, -1):
+    effective_lags = int(n_lags)
+    if resolved_lag_step is not None:
+        effective_lags = derived_lags
         bin_centers, gamma_values, pairs_per_bin = _bin_experimental_variogram(
             distances,
             semivariances,
-            n_lags=lag_count,
+            n_lags=derived_lags,
             maxlag=resolved_maxlag,
             estimator=estimator,
+            lag_step_m=resolved_lag_step,
         )
-        if len(bin_centers) >= 3:
-            break
+    else:
+        for lag_count in range(n_lags, 1, -1):
+            bin_centers, gamma_values, pairs_per_bin = _bin_experimental_variogram(
+                distances,
+                semivariances,
+                n_lags=lag_count,
+                maxlag=resolved_maxlag,
+                estimator=estimator,
+            )
+            if len(bin_centers) >= 3:
+                effective_lags = lag_count
+                break
 
     if len(bin_centers) < 3:
         raise ValueError("O semivariograma experimental possui bins insuficientes para ajuste.")
@@ -506,6 +602,13 @@ def fit_variogram(
             "gamma": gamma_values.tolist(),
             "pairs_per_bin": pairs_per_bin.tolist(),
             "maxlag": resolved_maxlag,
+            "lag_step_m": (
+                resolved_lag_step
+                if resolved_lag_step is not None
+                else float(resolved_maxlag) / float(max(effective_lags, 1))
+            ),
+            "lag_step_manual": resolved_lag_step is not None,
+            "n_lags_effective": effective_lags,
             "estimator": str(estimator).strip().lower(),
         },
         "fitted_curve": best_curve.tolist(),

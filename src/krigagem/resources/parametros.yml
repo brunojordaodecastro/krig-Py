@@ -17,7 +17,7 @@ validacao_cruzada:
   maxdist: "sem_limite"
 krigagem_padrao:
   modo_predicao: "raster_mascara"
-  transformacao_inicial: "log"
+  transformacao_inicial: "original"
   modelo_inicial: "Exp"
   resolucao_m: 50
   nmin: 4
@@ -29,7 +29,7 @@ krigagem_padrao:
   nodata: -99999
 fluxo_automatico:
   ativo: true
-  preferir_transformacao: "log"
+  preferir_transformacao: "original"
   cutoff_padrao: "auto"
   usar_classes_sugeridas: false
   limite_classes: 1000
@@ -58,3 +58,5 @@ custo_relacoes_muito_alto: 2000000
 usar_saga: false
 remover_outliers_automaticamente: false
 usar_interface_pesada: false
+passo_variograma_m: null
+distancia_maxima_variograma_m: null

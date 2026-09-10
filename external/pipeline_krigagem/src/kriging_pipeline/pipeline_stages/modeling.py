@@ -55,6 +55,7 @@ def run_modeling_stage(
         n_lags=int(config["variogram"]["n_lags"]),
         maxlag=config["variogram"]["maxlag"],
         candidate_models=list(config["variogram"]["candidate_models"]),
+        lag_step_m=config["variogram"].get("lag_step_m"),
         target_nugget_sill_ratio=config["variogram"].get("target_nugget_sill_ratio"),
         target_nugget_sill_penalty_weight=float(
             config["variogram"].get("target_nugget_sill_penalty_weight", 0.0)

@@ -140,6 +140,13 @@ def _input_summary(samples: pd.DataFrame) -> dict[str, str]:
     return {"uf": uf, "municipalities": municipalities}
 
 
+def _cross_validation_for_model(validation: dict[str, Any], model: str) -> dict[str, Any]:
+    for candidate in validation.get("models", []):
+        if str(candidate.get("model")) == str(model):
+            return candidate
+    return validation
+
+
 def build_delivery_parameter_summary(
     project: str,
     samples: pd.DataFrame,
@@ -152,6 +159,7 @@ def build_delivery_parameter_summary(
     input_summary = _input_summary(samples)
     best_params = variogram["best_params"]
     fit_metrics = variogram["fit_metrics"]
+    selected_validation = _cross_validation_for_model(validation, variogram["best_model"])
     row = {
         "Grupo": project,
         "UF": input_summary["uf"],
@@ -163,8 +171,8 @@ def build_delivery_parameter_summary(
         "Significância C0/patamar": _format_decimal(fit_metrics.get("nugget_sill_ratio"), 3),
         "SSE": _format_decimal(fit_metrics.get("sse"), 3),
         "AIC": _format_decimal(fit_metrics.get("aic"), 3),
-        "RMSE CV": _format_decimal(validation.get("rmse"), 6),
-        "R² CV": _format_decimal(validation.get("r2"), 6),
+        "RMSE CV": _format_decimal(selected_validation.get("rmse"), 6),
+        "R² CV": _format_decimal(selected_validation.get("r2"), 6),
         "CRS": manifest.get("target_crs", ""),
         "Amostras": _format_integer(
             diagnostics.get("valid_samples", diagnostics.get("count", len(samples)))
@@ -269,23 +277,54 @@ def run_automatic_flow(
                 model_ranking["recomendado"] = model_ranking["model"].eq(variogram["best_model"])
         coverage = float(validation.get("coverage_pct", 0))
 
-        classes = min(max(configuration.variogram_classes, 3), 60)
+        experimental = variogram.get("experimental", {})
+        classes = int(experimental.get("n_lags_effective", configuration.variogram_classes))
+        maxlag = experimental.get("maxlag")
+        lag_step = experimental.get("lag_step_m")
+        lag_step_manual = bool(experimental.get("lag_step_manual"))
+        maxlag_value = (
+            f"{float(maxlag):.3f} m"
+            if maxlag is not None
+            else "nao informado pelo motor"
+        )
+        lag_step_value = (
+            f"{float(lag_step):.3f} m ({'manual' if lag_step_manual else 'calculado'})"
+            if lag_step is not None
+            else "nao informado pelo motor"
+        )
         decision_values = (
             ("Preparacao", "CRS de modelagem", engine.summary["target_crs"], "UTM estimado pelo motor."),
             ("Diagnostico", "Transformacao para modelagem", engine.summary["transformation"], "Mesma transformacao logaritmica do motor original."),
             ("Moran", "Numero de vizinhos k", "nao utilizado", "Moran nao participa da selecao deste motor."),
-            ("Semivariograma", "Cutoff e numero de classes", f"{configuration.automatic_flow.default_cutoff}; {classes} classes", "Parametros recebidos da configuracao do app."),
+            (
+                "Semivariograma",
+                "Cutoff e numero de classes",
+                f"{maxlag_value}; {classes} classes",
+                "Valores exatos recebidos da configuracao reservada na fila.",
+            ),
+            (
+                "Semivariograma",
+                "Distancia maxima do semivariograma",
+                maxlag_value,
+                "Cutoff efetivo usado no semivariograma experimental pelo motor.",
+            ),
+            (
+                "Semivariograma",
+                "Tamanho do passo do semivariograma",
+                lag_step_value,
+                "Largura dos intervalos de distancia usados no semivariograma experimental.",
+            ),
             (
                 "Ajustes",
-                "Modelo selecionado pelo ajuste",
+                "Modelo selecionado pela validacao cruzada",
                 _model_label(variogram["best_model"]),
-                "Modelo usado na krigagem; candidatos comparados pelo ajuste ponderado do motor original.",
+                "Modelo usado na krigagem; candidatos comparados por validacao cruzada espacial.",
             ),
             (
                 "Validacao cruzada",
-                "Modelo de menor RMSE",
+                "Modelo final validado",
                 _model_label(validation["best_model"]),
-                f"Diagnostico em {validation['folds']} folds; cobertura {coverage:.6g}%. Nao substitui o ajuste teorico.",
+                f"Selecionado em {validation['folds']} folds; cobertura {coverage:.6g}%.",
             ),
             ("Residuos", "Correcao de vies e anisotropia", "nao aplicada", "ME e RMSSE permanecem registrados para avaliacao tecnica."),
             ("Raster e mascara", "Mascara e resolucao", f"{engine.summary['mask']}; {manifest['grid_resolution_m_effective']} m", "Grade regular e recorte do motor."),

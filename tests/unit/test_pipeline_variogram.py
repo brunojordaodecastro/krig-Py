@@ -6,6 +6,7 @@ from kriging_pipeline.variogram import (
     _fit_record,
     _grid_search_fit,
     _gstools_fit,
+    _empirical_nugget_guess,
 )
 
 
@@ -36,6 +37,19 @@ def test_unknown_experimental_estimator_is_rejected() -> None:
             maxlag=2.0,
             estimator="desconhecido",
         )
+
+
+def test_experimental_variogram_accepts_manual_lag_step() -> None:
+    centers, _, counts = _bin_experimental_variogram(
+        np.asarray([0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 7.0, 9.0, 10.0, 11.0]),
+        np.asarray([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 3.5, 4.5, 5.0, 5.5]),
+        n_lags=10,
+        maxlag=10.0,
+        lag_step_m=3.0,
+    )
+
+    assert centers.tolist() == [1.5, 3.5, 8.0]
+    assert counts.tolist() == [2, 2, 4]
 
 
 def test_fit_record_forces_nugget_sill_ratio_into_configured_bounds() -> None:
@@ -83,6 +97,56 @@ def test_fit_record_forces_nugget_sill_ratio_into_configured_bounds() -> None:
     assert floored["nugget_sill_ratio_floored"] is True
     assert floored["nugget_sill_ratio_capped"] is False
     assert floored["nugget_sill_ratio_forced"] is True
+
+
+def test_fit_record_preserves_ratio_when_no_hard_bounds_are_configured() -> None:
+    result = _fit_record(
+        bin_centers=np.asarray([1.0, 2.0, 3.0]),
+        gamma_values=np.asarray([0.2, 0.5, 0.7]),
+        pairs_per_bin=np.asarray([10, 10, 10]),
+        model="spherical",
+        nugget=0.3,
+        sill=1.0,
+        range_value=3.0,
+        target_nugget_sill_ratio=0.15,
+        target_nugget_sill_penalty_weight=1.0,
+        nugget_sill_ratio_min=None,
+        nugget_sill_ratio_max=None,
+        nugget_sill_bounds_penalty_weight=0.0,
+        fit_backend="test",
+    )
+
+    assert result["nugget"] == pytest.approx(0.3)
+    assert result["nugget_sill_ratio"] == pytest.approx(0.3)
+    assert result["nugget_sill_ratio_forced"] is False
+
+
+def test_empirical_nugget_is_estimated_from_near_origin_classes() -> None:
+    result = _empirical_nugget_guess(
+        np.asarray([100.0, 200.0, 300.0, 400.0]),
+        np.asarray([25.0, 30.0, 40.0, 500.0]),
+        np.asarray([100, 80, 60, 10]),
+    )
+
+    assert result > 0
+    assert result < 50
+
+
+def test_grid_search_uses_semivariance_scale_and_positive_nugget() -> None:
+    best, ranking = _grid_search_fit(
+        bin_centers=np.asarray([100.0, 200.0, 300.0]),
+        gamma_values=np.asarray([100.0, 1000.0, 100.0]),
+        pairs_per_bin=np.asarray([50, 50, 50]),
+        candidate_models=["exponential"],
+        target_nugget_sill_ratio=0.15,
+        target_nugget_sill_penalty_weight=1.0,
+        use_nugget=True,
+    )
+
+    assert ranking
+    assert best["nugget"] > 0
+    assert best["nugget_sill_ratio"] > 0
+    assert best["sill"] <= 1500.0
 
 
 def test_gstools_fit_improves_noisy_variogram_without_unbounded_range() -> None:

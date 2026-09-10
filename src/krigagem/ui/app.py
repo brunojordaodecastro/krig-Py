@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from html import escape
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -12,6 +14,7 @@ from shiny import App, Inputs, Outputs, Session, reactive, render, req, ui
 from krigagem.ui.layout import (
     APP_ROOT,
     BASE_CONFIG,
+    CUTOFF_CHOICES,
     MASK_ACCEPT,
     STAGE_NAMES,
     VECTOR_ACCEPT,
@@ -38,6 +41,17 @@ def _preferred_variable(columns: tuple[str, ...]) -> str | None:
     return columns[0] if columns else None
 
 
+def _cutoff_fraction(value: str | None) -> float:
+    method = str(value or "1/3")
+    if method == "manual":
+        raise ValueError("A opcao manual deve receber uma distancia em metros.")
+    if method == "auto":
+        return 1 / 3
+    aliases = {"metade": "1/2", "terco": "1/3"}
+    numerator, denominator = aliases.get(method, method).split("/", 1)
+    return float(numerator) / float(denominator)
+
+
 def _empty_status() -> pd.DataFrame:
     import pandas as pd
 
@@ -49,6 +63,117 @@ def _empty_status() -> pd.DataFrame:
             "memoria_mb": float("nan"),
             "mensagem": "",
         }
+    )
+
+
+def _finite_series(values: Any) -> list[float]:
+    result: list[float] = []
+    if values is None:
+        return result
+    for value in values:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if isfinite(number):
+            result.append(number)
+    return result
+
+
+def _scale_svg_points(
+    xs: list[float],
+    ys: list[float],
+    width: int,
+    height: int,
+    padding: int,
+    x_bounds: tuple[float, float],
+    y_bounds: tuple[float, float],
+) -> list[tuple[float, float]]:
+    min_x, max_x = x_bounds
+    min_y, max_y = y_bounds
+    span_x = max(max_x - min_x, 1e-9)
+    span_y = max(max_y - min_y, 1e-9)
+    return [
+        (
+            padding + ((x - min_x) / span_x) * (width - 2 * padding),
+            height - padding - ((y - min_y) / span_y) * (height - 2 * padding),
+        )
+        for x, y in zip(xs, ys, strict=False)
+    ]
+
+
+def _semivariogram_svg(variogram: dict[str, Any], model_label: str) -> str:
+    experimental = variogram.get("experimental", {})
+    xs = _finite_series(experimental.get("bin_centers"))
+    gamma = _finite_series(experimental.get("gamma"))
+    fitted = _finite_series(variogram.get("fitted_curve"))
+    pairs = _finite_series(experimental.get("pairs_per_bin"))
+    count = min(len(xs), len(gamma), len(fitted))
+    xs, gamma, fitted = xs[:count], gamma[:count], fitted[:count]
+    if count < 2:
+        return (
+            '<div class="variogram-chart-empty">'
+            "Dados insuficientes para desenhar o semivariograma."
+            "</div>"
+        )
+
+    width, height, padding = 900, 430, 58
+    x_min = min(0.0, min(xs))
+    x_max = max(max(xs), x_min + 1e-9)
+    y_min = min(0.0, min([*gamma, *fitted]))
+    raw_y_max = max([*gamma, *fitted])
+    y_max = raw_y_max + 0.08 * max(raw_y_max - y_min, 1e-9)
+    x_bounds = (x_min, x_max)
+    y_bounds = (y_min, y_max)
+    exp_points = _scale_svg_points(xs, gamma, width, height, padding, x_bounds, y_bounds)
+    fit_points = _scale_svg_points(xs, fitted, width, height, padding, x_bounds, y_bounds)
+    fit_polyline = " ".join(f"{x:.2f},{y:.2f}" for x, y in fit_points)
+
+    if len(pairs) >= count:
+        pair_values = pairs[:count]
+        min_pair = min(pair_values)
+        pair_span = max(max(pair_values) - min_pair, 1e-9)
+        radii = [4.0 + 4.0 * ((value - min_pair) / pair_span) ** 0.5 for value in pair_values]
+    else:
+        radii = [5.0] * count
+    circles = "".join(
+        f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius:.2f}" '
+        'fill="#d97706" stroke="#92400e" stroke-width="1" opacity="0.9" />'
+        for (x, y), radius in zip(exp_points, radii, strict=False)
+    )
+    ticks = []
+    for index in range(5):
+        fraction = index / 4
+        x = padding + fraction * (width - 2 * padding)
+        y = height - padding - fraction * (height - 2 * padding)
+        x_value = x_min + fraction * (x_max - x_min)
+        y_value = y_min + fraction * (y_max - y_min)
+        ticks.append(
+            f'<line x1="{x:.2f}" y1="{height-padding}" x2="{x:.2f}" y2="{height-padding+5}" stroke="#64748b" />'
+            f'<text x="{x-20:.2f}" y="{height-padding+22}" font-size="11" font-family="Segoe UI, Arial" fill="#475569">{x_value:.1f}</text>'
+            f'<line x1="{padding-5}" y1="{y:.2f}" x2="{padding}" y2="{y:.2f}" stroke="#64748b" />'
+            f'<text x="8" y="{y+4:.2f}" font-size="11" font-family="Segoe UI, Arial" fill="#475569">{y_value:.1f}</text>'
+        )
+
+    safe_model = escape(model_label)
+    return (
+        f'<svg class="variogram-chart" xmlns="http://www.w3.org/2000/svg" '
+        f'viewBox="0 0 {width} {height}" role="img" aria-label="Semivariograma experimental">'
+        '<rect width="100%" height="100%" rx="10" fill="#fcfcf8" />'
+        '<line x1="58" y1="372" x2="842" y2="372" stroke="#334155" stroke-width="2" />'
+        '<line x1="58" y1="58" x2="58" y2="372" stroke="#334155" stroke-width="2" />'
+        '<text x="26" y="32" font-size="19" font-family="Segoe UI, Arial, sans-serif" fill="#1f2937">Semivariograma Experimental</text>'
+        f'<text x="686" y="32" font-size="12" font-family="Segoe UI, Arial" fill="#475569">Modelo: {safe_model}</text>'
+        '<text x="735" y="410" font-size="12" font-family="Segoe UI, Arial" fill="#475569">Distancia</text>'
+        '<text x="18" y="50" font-size="12" font-family="Segoe UI, Arial" fill="#475569">Semivariancia</text>'
+        f'{"".join(ticks)}'
+        f'<polyline fill="none" stroke="#1e6292" stroke-width="3" points="{fit_polyline}" />'
+        f'{circles}'
+        '<circle cx="88" cy="54" r="5" fill="#d97706" stroke="#92400e" stroke-width="1" />'
+        '<text x="101" y="58" font-size="11" font-family="Segoe UI, Arial" fill="#475569">Experimental</text>'
+        '<line x1="198" y1="54" x2="226" y2="54" stroke="#1e6292" stroke-width="3" />'
+        '<text x="236" y="58" font-size="11" font-family="Segoe UI, Arial" fill="#475569">Ajuste teorico</text>'
+        "</svg>"
     )
 
 
@@ -83,6 +208,13 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
     selected_job_ids = reactive.Value(())
     active_job_id = reactive.Value(None)
     active_job_live = reactive.Value(None)
+    selected_download_busy = reactive.Value(False)
+    package_download_busy = reactive.Value(False)
+    semivariogram_preview = reactive.Value(None)
+    semivariogram_error = reactive.Value(None)
+    semivariogram_running = reactive.Value(False)
+    semivariogram_diagonal_m = reactive.Value(None)
+    flow_mode_state = reactive.Value("automatic")
     running = reactive.Value(False)
     live_status = reactive.Value(None)
     execution_error = reactive.Value(None)
@@ -90,6 +222,8 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
     execution_message = reactive.Value("O progresso sera exibido aqui durante a krigagem.")
     execution_percent = reactive.Value(0)
     status_frame: Any = None
+    download_locks = {"selected": False, "package": False}
+    semivariogram_state = {"revision": 0}
 
     def _replace_queue_job(updated: QueueJob) -> None:
         jobs = tuple(updated if job.id == updated.id else job for job in queue_state.get())
@@ -126,6 +260,19 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         selected_job_id.set(job.id)
         result_value.set(job.result)
 
+    def _clear_semivariogram_preview() -> None:
+        semivariogram_state["revision"] += 1
+        semivariogram_preview.set(None)
+        semivariogram_error.set(None)
+
+    def _model_label(value: str) -> str:
+        labels = {
+            "exponential": "Exponencial",
+            "spherical": "Esferico",
+            "gaussian": "Gaussiano",
+        }
+        return labels.get(value, value)
+
     def _end_session() -> None:
         session_state["closed"] = True
         if not session_state["worker_active"]:
@@ -133,25 +280,40 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
 
     session.on_ended(_end_session)
 
+    def _apply_landing_flow(mode: str) -> None:
+        if mode not in {"automatic", "guided"}:
+            return
+        flow_mode_state.set(mode)
+        ui.update_radio_buttons("flow_mode", selected=mode, session=session)
+        if mode == "guided":
+            ui.update_accordion(
+                "advanced_settings", show=["statistics", "processing"], session=session
+            )
+        else:
+            ui.update_accordion("advanced_settings", show=False, session=session)
+        ui.update_navset("main_nav", selected="configure", session=session)
+
     @reactive.effect
     @reactive.event(input.open_auto)
     def _open_auto() -> None:
-        ui.update_radio_buttons("flow_mode", selected="automatic", session=session)
-        ui.update_accordion("advanced_settings", show=False, session=session)
-        ui.update_navset("main_nav", selected="configure", session=session)
+        _apply_landing_flow("automatic")
 
     @reactive.effect
     @reactive.event(input.open_guided)
     def _open_guided() -> None:
-        ui.update_radio_buttons("flow_mode", selected="guided", session=session)
-        ui.update_accordion(
-            "advanced_settings", show=["statistics", "processing"], session=session
-        )
-        ui.update_navset("main_nav", selected="configure", session=session)
+        _apply_landing_flow("guided")
+
+    @reactive.effect
+    @reactive.event(input.landing_flow_choice)
+    def _landing_flow_choice() -> None:
+        value = str(input.landing_flow_choice() or "")
+        _apply_landing_flow(value.split(":", 1)[0])
 
     @reactive.effect
     @reactive.event(input.flow_mode)
     def _mode_changed() -> None:
+        flow_mode_state.set(input.flow_mode())
+        _clear_semivariogram_preview()
         if input.flow_mode() == "guided":
             ui.update_accordion(
                 "advanced_settings", show=["statistics", "processing"], session=session
@@ -171,11 +333,13 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
 
         records = input.sample_files()
         previous = staged_samples.get()
+        _clear_semivariogram_preview()
         if not records:
             discard_staged_upload(previous)
             staged_samples.set(None)
             sample_layers.set(())
             samples.set(None)
+            semivariogram_diagonal_m.set(None)
             upload_error.set(None)
             ui.update_selectize("sample_layer", choices=[], selected=[], session=session)
             ui.update_selectize("variable", choices=[], selected=[], session=session)
@@ -221,6 +385,7 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         selected_layer = input.sample_layer()
         if staged is None or not selected_layer:
             return
+        _clear_semivariogram_preview()
 
         from krigagem.io.vector import read_spatial_data
         from krigagem.ui.ibge import preferred_ibge_column
@@ -239,6 +404,12 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
                 str(column) for column in data.columns if column != data.geometry.name
             )
             samples.set(data)
+            from krigagem.workflow.lab_engine import suggest_semivariogram_controls
+
+            lag_size, max_distance = suggest_semivariogram_controls(data)
+            semivariogram_diagonal_m.set(max_distance * 3.0)
+            ui.update_numeric("lag_size", value=lag_size, session=session)
+            ui.update_numeric("manual_max_distance", value=max_distance, session=session)
             upload_error.set(None)
             ibge_error.set(None)
             ui.update_selectize(
@@ -253,6 +424,7 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
             )
         except Exception as error:
             samples.set(None)
+            semivariogram_diagonal_m.set(None)
             upload_error.set(str(error))
             ui.update_selectize("variable", choices=[], selected=[], session=session)
             ui.update_selectize("ibge_code_column", choices=[], selected=[], session=session)
@@ -300,10 +472,50 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
     @reactive.event(input.use_ibge_mask)
     def _reset_ibge_error() -> None:
         ibge_error.set(None)
+        _clear_semivariogram_preview()
+
+    @reactive.effect
+    @reactive.event(
+        input.variable,
+        input.models,
+        input.transformation,
+    )
+    def _variogram_inputs_changed() -> None:
+        _clear_semivariogram_preview()
+
+    @reactive.effect
+    @reactive.event(input.cutoff_method)
+    def _apply_cutoff_reference() -> None:
+        diagonal = semivariogram_diagonal_m.get()
+        if diagonal is None:
+            return
+        if input.cutoff_method() == "manual":
+            candidate = input.manual_max_distance()
+            if candidate is None or not isfinite(float(candidate)) or float(candidate) <= 0:
+                candidate = float(diagonal) / 3.0
+                ui.update_numeric("manual_max_distance", value=candidate, session=session)
+            max_distance = float(candidate)
+        else:
+            max_distance = float(diagonal) * _cutoff_fraction(input.cutoff_method())
+        ui.update_numeric("lag_size", value=max_distance / 15.0, session=session)
+
+    def _selected_max_distance() -> float:
+        diagonal = semivariogram_diagonal_m.get()
+        if diagonal is None or not isfinite(float(diagonal)) or float(diagonal) <= 0:
+            raise ValueError("Carregue as amostras para calcular a distancia maxima.")
+        if input.cutoff_method() == "manual":
+            candidate = input.manual_max_distance()
+            if candidate is None:
+                raise ValueError("Informe uma distancia maxima manual maior que zero.")
+            manual_distance = float(candidate)
+            if not isfinite(manual_distance) or manual_distance <= 0:
+                raise ValueError("Informe uma distancia maxima manual maior que zero.")
+            return manual_distance
+        return float(diagonal) * _cutoff_fraction(input.cutoff_method())
 
     @render.ui
     def configuration_intro() -> Any:
-        guided = input.flow_mode() == "guided"
+        guided = flow_mode_state.get() == "guided"
         return ui.div(
             _eyebrow("FLUXO TECNICO" if guided else "FLUXO ASSISTIDO"),
             ui.h1("Configuracao passo a passo" if guided else "Krigagem automatica"),
@@ -397,13 +609,176 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         )
 
     @render.ui
+    def variogram_test_control() -> Any:
+        ready = _ready()
+        busy = semivariogram_running.get()
+        return ui.div(
+            ui.input_action_button(
+                "test_variogram",
+                "Testando semivariograma..." if busy else "Testar semivariograma",
+                disabled=busy or not ready,
+                class_="variogram-test-button",
+            ),
+            ui.p(
+                "Calcula o ajuste antes de reservar a krigagem na fila.",
+                class_="run-help",
+            ),
+            class_="variogram-test-control",
+        )
+
+    @render.ui
+    def variogram_test_result() -> Any:
+        if semivariogram_running.get():
+            return ui.div(
+                ui.div(class_="status-dot status-dot-running"),
+                ui.div(
+                    ui.strong("Calculando semivariograma"),
+                    ui.p("Preparando amostras e ajustando os modelos selecionados."),
+                ),
+                class_="variogram-preview-state variogram-preview-state-running",
+            )
+        error = semivariogram_error.get()
+        if error:
+            return ui.div(
+                ui.div(class_="status-dot status-dot-error"),
+                ui.div(ui.strong("Erro no teste do semivariograma"), ui.p(error)),
+                class_="variogram-preview-state variogram-preview-state-error",
+            )
+        preview = semivariogram_preview.get()
+        if preview is None:
+            return ui.div(
+                ui.div(class_="status-dot"),
+                ui.div(
+                    ui.strong("Semivariograma ainda nao testado"),
+                    ui.p("Use o botao no painel de configuracao para gerar a previa visual."),
+                ),
+                class_="variogram-preview-state",
+            )
+
+        variogram = preview.variogram
+        metrics = variogram.get("fit_metrics", {})
+        experimental = variogram.get("experimental", {})
+        best_params = variogram.get("best_params", {})
+        model = _model_label(str(variogram.get("best_model", "-")))
+        tested_models = ", ".join(
+            _model_label(str(value))
+            for value in (variogram.get("candidate_models") or [])
+        )
+        maxlag = experimental.get("maxlag")
+        step = experimental.get("lag_step_m")
+        manual_step = bool(experimental.get("lag_step_manual"))
+        ratio = metrics.get("nugget_sill_ratio")
+        sse = metrics.get("sse")
+        aic = metrics.get("aic")
+        pairs = experimental.get("pairs_per_bin") or []
+        classes = len(experimental.get("bin_centers") or [])
+        configured_classes = experimental.get("n_lags_effective")
+        return ui.div(
+            ui.div(
+                ui.output_plot("variogram_plot", height="430px"),
+                class_="variogram-chart-wrap",
+            ),
+            ui.div(
+                _metric("Modelo", model),
+                _metric(
+                    "Modelos testados",
+                    tested_models or "-",
+                ),
+                _metric(
+                    "Corte selecionado",
+                    "Valor numerico validado na configuracao",
+                ),
+                _metric(
+                    "Distancia maxima",
+                    "-" if maxlag is None else f"{float(maxlag):.3f} m",
+                ),
+                _metric(
+                    "Tamanho do passo",
+                    "-" if step is None else f"{float(step):.3f} m",
+                    "Manual" if manual_step else "Calculado pelas classes.",
+                ),
+                _metric("Classes definidas", configured_classes or "-"),
+                _metric("Classes com pares", classes or "-"),
+                _metric("Pares usados", f"{int(sum(pairs)):,}" if pairs else "-"),
+                _metric("Amostras", f"{preview.modeling_records:,}"),
+                _metric(
+                    "Nugget/patamar",
+                    "-" if ratio is None else f"{float(ratio):.6g}",
+                    "Ajustado livremente; 0.15 e apenas a referencia estatistica.",
+                ),
+                _metric(
+                    "Efeito pepita",
+                    "-" if best_params.get("nugget") is None else f"{float(best_params['nugget']):.6g}",
+                ),
+                _metric(
+                    "Patamar",
+                    "-" if best_params.get("sill") is None else f"{float(best_params['sill']):.6g}",
+                ),
+                _metric(
+                    "Alcance",
+                    "-" if best_params.get("range") is None else f"{float(best_params['range']):.3f} m",
+                ),
+                _metric("SSE", "-" if sse is None else f"{float(sse):.6g}"),
+                _metric("AIC", "-" if aic is None else f"{float(aic):.6g}"),
+                _metric("Transformacao", preview.transformation.value),
+                _metric("Coluna usada", preview.model_field),
+                _metric("Outliers fortes", preview.strong_outliers),
+                class_="variogram-test-grid",
+            ),
+            class_="variogram-test-result",
+        )
+
+    @render.plot(alt="Semivariograma experimental e ajuste teorico")
+    def variogram_plot() -> Any:
+        preview = semivariogram_preview.get()
+        req(preview is not None)
+        import matplotlib
+
+        matplotlib.use("Agg", force=True)
+        import matplotlib.pyplot as plt
+
+        variogram = preview.variogram
+        experimental = variogram.get("experimental", {})
+        distances = _finite_series(experimental.get("bin_centers"))
+        gamma = _finite_series(experimental.get("gamma"))
+        fitted = _finite_series(variogram.get("fitted_curve"))
+        count = min(len(distances), len(gamma), len(fitted))
+        req(count >= 2)
+        distances, gamma, fitted = distances[:count], gamma[:count], fitted[:count]
+
+        figure, axis = plt.subplots(figsize=(9, 4.3))
+        figure.patch.set_facecolor("#fcfcf8")
+        axis.set_facecolor("#fcfcf8")
+        axis.scatter(
+            distances,
+            gamma,
+            color="#d97706",
+            edgecolor="#92400e",
+            linewidth=0.8,
+            s=48,
+            label="Experimental",
+            zorder=3,
+        )
+        axis.plot(distances, fitted, color="#1e6292", linewidth=2.4, label="Ajuste teorico")
+        axis.set_title("Semivariograma Experimental", loc="left")
+        axis.set_xlabel("Distancia (m)")
+        axis.set_ylabel("Semivariancia")
+        max_distance = experimental.get("maxlag")
+        if max_distance is not None and float(max_distance) > 0:
+            axis.set_xlim(0, float(max_distance))
+        axis.legend(frameon=False, loc="upper left")
+        axis.grid(axis="y", color="#dbe5eb", linewidth=0.7, alpha=0.8)
+        axis.spines[["top", "right"]].set_visible(False)
+        return figure
+
+    @render.ui
     def run_control() -> Any:
         preparing = preparing_ibge_mask.get()
         return ui.div(
             ui.input_action_button(
                 "run_flow",
                 "Preparando mascara..." if preparing else "Adicionar a fila",
-                disabled=not _ready(),
+                disabled=preparing,
                 class_="run-button",
             ),
             ui.p(
@@ -526,8 +901,6 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
     def _configured_app():
         resolution = float(input.resolution_m())
         kriging = replace(BASE_CONFIG.kriging, resolution_m=resolution)
-        if input.flow_mode() != "guided":
-            return replace(BASE_CONFIG, kriging=kriging)
 
         transformation_value = input.transformation()
         preferred_transformation = (
@@ -544,11 +917,28 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         selected_models = tuple(VariogramModel(value) for value in (input.models() or ()))
         if not selected_models:
             raise ValueError("Selecione ao menos um modelo de variograma.")
+        lag_size = float(input.lag_size())
+        max_distance = _selected_max_distance()
+        if not isfinite(lag_size) or lag_size <= 0:
+            raise ValueError("Informe um passo maior que zero.")
+        if not isfinite(max_distance) or max_distance <= 0:
+            raise ValueError("Informe uma distancia maxima maior que zero.")
+        class_ratio = max_distance / lag_size
+        rounded_ratio = round(class_ratio)
+        class_count = int(
+            rounded_ratio
+            if abs(class_ratio - rounded_ratio) <= 1e-12 * max(1.0, abs(class_ratio))
+            else class_ratio
+        )
+        if class_count < 3:
+            raise ValueError("O passo deve formar pelo menos 3 classes dentro da distancia maxima.")
+        if class_count > 1000:
+            raise ValueError("O passo gera mais de 1000 classes; aumente o passo.")
         automatic = replace(
             BASE_CONFIG.automatic_flow,
             preferred_transformation=preferred_transformation,
             default_cutoff=input.cutoff_method(),
-            use_suggested_classes=bool(input.suggested_classes()),
+            use_suggested_classes=False,
             models=selected_models,
             moran_k_candidates=candidates,
             require_connected_neighborhood=k_value == "auto",
@@ -570,10 +960,12 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         return replace(
             BASE_CONFIG,
             buffer_m=float(input.buffer_m()),
-            variogram_classes=int(input.class_count()),
+            variogram_classes=class_count,
             cross_validation=cross_validation,
             kriging=kriging,
             automatic_flow=automatic,
+            variogram_step_m=lag_size,
+            variogram_max_distance_m=max_distance,
         )
 
     async def _publish_progress(job_id: str, event: Any, event_time: float) -> None:
@@ -627,6 +1019,74 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
                     session_directory.cleanup()
 
         return await asyncio.to_thread(execute)
+
+    async def _calculate_semivariogram_preview(*, notify_success: bool) -> None:
+        if semivariogram_running.get():
+            return
+        if not _ready():
+            if notify_success:
+                ui.notification_show(
+                    "Complete os dados obrigatorios antes de testar o semivariograma.",
+                    type="warning",
+                    session=session,
+                )
+            return
+        semivariogram_running.set(True)
+        semivariogram_error.set(None)
+        semivariogram_preview.set(None)
+        request_revision = semivariogram_state["revision"]
+        try:
+            configuration = _configured_app()
+            from krigagem.workflow.lab_engine import preview_semivariogram
+
+            preview = await asyncio.to_thread(
+                preview_semivariogram,
+                samples.get(),
+                input.variable(),
+                configuration,
+                transformation=configuration.automatic_flow.preferred_transformation,
+            )
+            if request_revision != semivariogram_state["revision"]:
+                ui.notification_show(
+                    "Os parametros mudaram durante o teste. Execute a previa novamente.",
+                    type="warning",
+                    duration=6,
+                    session=session,
+                )
+                return
+            semivariogram_preview.set(preview)
+            if notify_success:
+                ui.notification_show(
+                    "Semivariograma testado com sucesso.",
+                    type="message",
+                    duration=5,
+                    session=session,
+                )
+        except Exception as error:
+            semivariogram_error.set(str(error))
+            ui.notification_show(
+                str(error), type="error", duration=10, session=session
+            )
+        finally:
+            semivariogram_running.set(False)
+
+    @reactive.effect
+    @reactive.event(input.test_variogram)
+    async def _test_semivariogram() -> None:
+        _clear_semivariogram_preview()
+        await _calculate_semivariogram_preview(notify_success=True)
+
+    @reactive.effect
+    @reactive.event(input.lag_size, input.cutoff_method, input.manual_max_distance)
+    async def _refresh_semivariogram_from_manual_parameters() -> None:
+        _clear_semivariogram_preview()
+        request_revision = semivariogram_state["revision"]
+        await asyncio.sleep(0.5)
+        while semivariogram_running.get():
+            await asyncio.sleep(0.1)
+        if request_revision != semivariogram_state["revision"] or not _ready():
+            return
+        await _calculate_semivariogram_preview(notify_success=False)
 
     @reactive.effect
     @reactive.event(input.run_flow)
@@ -868,6 +1328,8 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
 
         rows = []
         now = perf_counter()
+        with reactive.isolate():
+            selected_ids = set(selected_job_ids.get())
         for job in jobs:
             elapsed = job.elapsed_seconds
             if job.status is QueueStatus.RUNNING and job.started_at is not None:
@@ -878,7 +1340,7 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
                         ui.input_checkbox(
                             f"queue_select_{job.id}",
                             ui.span(f"Selecionar {job.project}", class_="sr-only"),
-                            value=job.id in selected_job_ids.get(),
+                            value=job.id in selected_ids,
                         ),
                         class_="queue-select-cell",
                     ),
@@ -886,9 +1348,9 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
                     ui.tags.td(job.project),
                     ui.tags.td(job.status.value),
                     ui.tags.td("-" if elapsed is None else f"{elapsed:.1f} s"),
-                    class_="queue-row-selected" if job.id in selected_job_ids.get() else "",
                 )
             )
+        all_selected = bool(jobs) and all(job.id in selected_ids for job in jobs)
         return ui.div(
             ui.tags.table(
                 ui.tags.thead(
@@ -897,7 +1359,7 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
                             ui.input_checkbox(
                                 "queue_select_all",
                                 ui.span("Selecionar todos", class_="sr-only"),
-                                value=False,
+                                value=all_selected,
                             ),
                             class_="queue-select-cell",
                         ),
@@ -910,6 +1372,7 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
                 ui.tags.tbody(*rows),
                 class_="queue-table",
             ),
+            id="queue_table_scroll",
             class_="queue-table-wrap",
         )
 
@@ -920,6 +1383,13 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         if not jobs:
             return
         checked = bool(input.queue_select_all())
+        selected_ids = tuple(job.id for job in jobs) if checked else ()
+        selected_job_ids.set(selected_ids)
+        if selected_ids:
+            _select_queue_job(jobs[0])
+        else:
+            selected_job_id.set(None)
+            result_value.set(None)
         for job in jobs:
             ui.update_checkbox(f"queue_select_{job.id}", value=checked, session=session)
 
@@ -998,13 +1468,23 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
         ready_count = len(_selected_completed_jobs())
         actions = []
         if ready_count:
-            actions.append(
-                ui.download_button(
-                    "download_selected_packages",
-                    f"Baixar selecionados ({ready_count})",
-                    class_="btn queue-result-action queue-download-action",
+            if selected_download_busy.get():
+                actions.append(
+                    ui.input_action_button(
+                        "download_selected_packages_busy",
+                        "Preparando download...",
+                        disabled=True,
+                        class_="btn queue-result-action queue-download-action",
+                    )
                 )
-            )
+            else:
+                actions.append(
+                    ui.download_button(
+                        "download_selected_packages",
+                        f"Baixar selecionados ({ready_count})",
+                        class_="btn queue-result-action queue-download-action",
+                    )
+                )
         actions.append(
             ui.input_action_button(
                 "remove_selected_jobs",
@@ -1071,7 +1551,15 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
     def download_selected_packages() -> str:
         selected = _selected_completed_jobs()
         req(selected)
-        return str(package_selected_queue_results(selected, session_root / "queue_downloads"))
+        req(not download_locks["selected"])
+        download_locks["selected"] = True
+        selected_download_busy.set(True)
+        try:
+            archive = package_selected_queue_results(selected, session_root / "queue_downloads")
+            return str(archive)
+        finally:
+            selected_download_busy.set(False)
+            download_locks["selected"] = False
 
     @render.ui
     def results_header() -> Any:
@@ -1195,12 +1683,22 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
                 ui.p("O download sera liberado quando o pacote for validado."),
                 class_="download-placeholder",
             )
-        return ui.div(
-            ui.download_button(
+        button = (
+            ui.input_action_button(
+                "download_package_busy",
+                "Preparando download...",
+                disabled=True,
+                class_="btn download-button",
+            )
+            if package_download_busy.get()
+            else ui.download_button(
                 "download_package",
                 "Baixar pacote completo",
                 class_="btn download-button",
-            ),
+            )
+        )
+        return ui.div(
+            button,
             ui.div(
                 ui.strong(result.package.zip_path.name),
                 ui.span(f"{result.package.zip_path.stat().st_size / 1024**2:.2f} MB"),
@@ -1221,7 +1719,14 @@ def server(input: Inputs, output: Outputs, session: Session) -> None:
     def download_package() -> str:
         result: AutomaticFlowResult | None = result_value.get()
         req(result is not None and result.package is not None)
-        return str(result.package.zip_path)
+        req(not download_locks["package"])
+        download_locks["package"] = True
+        package_download_busy.set(True)
+        try:
+            return str(result.package.zip_path)
+        finally:
+            package_download_busy.set(False)
+            download_locks["package"] = False
 
 
 app = App(app_ui, server, static_assets=APP_ROOT / "www")

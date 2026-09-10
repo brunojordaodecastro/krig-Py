@@ -147,6 +147,8 @@ class AppConfig:
     use_saga: bool
     remove_outliers_automatically: bool
     use_heavy_interface: bool
+    variogram_step_m: float | None = None
+    variogram_max_distance_m: float | None = None
 
     def __post_init__(self) -> None:
         costs = (
@@ -158,6 +160,16 @@ class AppConfig:
             raise ConfigError("Os limites de custo devem ser estritamente crescentes.")
         if not set(self.automatic_flow.models).issubset(self.variogram_models):
             raise ConfigError("O fluxo automatico contem modelo fora da lista geral.")
+        if self.variogram_step_m is not None and self.variogram_step_m <= 0:
+            raise ConfigError("variogram_step_m deve ser positivo quando informado.")
+        if self.variogram_max_distance_m is not None and self.variogram_max_distance_m <= 0:
+            raise ConfigError("variogram_max_distance_m deve ser positivo quando informado.")
+        if (
+            self.variogram_step_m is not None
+            and self.variogram_max_distance_m is not None
+            and self.variogram_step_m > self.variogram_max_distance_m
+        ):
+            raise ConfigError("O passo do semivariograma nao pode superar a distancia maxima.")
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> AppConfig:
@@ -260,5 +272,18 @@ class AppConfig:
             ),
             use_heavy_interface=_boolean(
                 _required(raw, "usar_interface_pesada"), "usar_interface_pesada"
+            ),
+            variogram_step_m=(
+                _positive_float(raw["passo_variograma_m"], "passo_variograma_m")
+                if raw.get("passo_variograma_m") is not None
+                else None
+            ),
+            variogram_max_distance_m=(
+                _positive_float(
+                    raw["distancia_maxima_variograma_m"],
+                    "distancia_maxima_variograma_m",
+                )
+                if raw.get("distancia_maxima_variograma_m") is not None
+                else None
             ),
         )

@@ -17,6 +17,24 @@ STAGE_NAMES = (
     "Validacao cruzada", "Krigagem", "Escala original", "Residuos",
     "Raster e mascara", "Consolidacao", "Relatorio", "Pacote final",
 )
+CUTOFF_CHOICES = {
+    "auto": "Automatica (1/3 da diagonal)",
+    "1/2": "1/2 da maior distancia",
+    "1/3": "1/3 da maior distancia",
+    "1/4": "1/4 da maior distancia",
+    "1/5": "1/5 da maior distancia",
+    "1/6": "1/6 da maior distancia",
+    "1/7": "1/7 da maior distancia",
+    "1/8": "1/8 da maior distancia",
+    "1/9": "1/9 da maior distancia",
+    "1/10": "1/10 da maior distancia",
+    "manual": "Outra",
+}
+_CUTOFF_ALIASES = {"metade": "1/2", "terco": "1/3"}
+
+
+def _selected_cutoff(value: str) -> str:
+    return _CUTOFF_ALIASES.get(value, value)
 
 
 def _eyebrow(text: str) -> Any:
@@ -37,6 +55,80 @@ def _status_panel(title: str, text: str, state: str = "pending") -> Any:
         ui.div(ui.span(class_=f"status-dot status-dot-{state}"), ui.strong(title)),
         ui.p(text),
         class_=f"status-panel status-panel-{state}",
+    )
+
+
+def _queue_scroll_script() -> Any:
+    return ui.tags.script(
+        """
+        (() => {
+          const key = "krigagem.queue.scrollTop";
+          const selector = "#queue_table_scroll";
+          const save = (element) => {
+            if (element) sessionStorage.setItem(key, String(element.scrollTop));
+          };
+          const syncSelectAll = () => {
+            const element = document.querySelector(selector);
+            const toggle = document.getElementById("queue_select_all");
+            if (!element || !toggle) return;
+            const boxes = [...element.querySelectorAll('input[type="checkbox"][id^="queue_select_"]:not(#queue_select_all)')];
+            const checked = boxes.filter((box) => box.checked).length;
+            toggle.checked = boxes.length > 0 && checked === boxes.length;
+            toggle.indeterminate = checked > 0 && checked < boxes.length;
+          };
+          const restore = () => {
+            const element = document.querySelector(selector);
+            const value = Number(sessionStorage.getItem(key) || 0);
+            if (element && Number.isFinite(value)) element.scrollTop = value;
+            syncSelectAll();
+          };
+          document.addEventListener("scroll", (event) => {
+            if (event.target?.matches?.(selector)) save(event.target);
+          }, true);
+          document.addEventListener("change", (event) => {
+            if (event.target?.closest?.(selector)) save(event.target.closest(selector));
+            window.requestAnimationFrame(syncSelectAll);
+          }, true);
+          document.addEventListener("shiny:value", (event) => {
+            if (event.name === "queue_table") window.requestAnimationFrame(restore);
+          });
+        })();
+        """
+    )
+
+
+def _landing_flow_script() -> Any:
+    return ui.tags.script(
+        """
+        (() => {
+          const modes = { open_auto: "automatic", open_guided: "guided" };
+          const openConfigureTab = () => {
+            const tab = document.querySelector('.navbar .nav-link[data-value="configure"]');
+            if (!tab) return;
+            if (window.bootstrap?.Tab) {
+              window.bootstrap.Tab.getOrCreateInstance(tab).show();
+            }
+            tab.click();
+          };
+          const selectFlowMode = (mode) => {
+            const radio = document.querySelector(`input[name="flow_mode"][value="${mode}"]`);
+            if (!radio) return;
+            radio.checked = true;
+            radio.dispatchEvent(new Event("change", { bubbles: true }));
+          };
+          document.addEventListener("click", (event) => {
+            const button = event.target.closest("#open_auto, #open_guided");
+            if (!button) return;
+            const mode = modes[button.id];
+            if (!mode) return;
+            selectFlowMode(mode);
+            openConfigureTab();
+            if (window.Shiny?.setInputValue) {
+              window.Shiny.setInputValue("landing_flow_choice", `${mode}:${Date.now()}`, { priority: "event" });
+            }
+          }, true);
+        })();
+        """
     )
 
 
@@ -115,28 +207,28 @@ def _advanced_controls() -> Any:
             ),
             ui.input_select(
                 "cutoff_method",
-                "Distancia maxima do semivariograma",
-                {
-                    "auto": "Automatica do motor original",
-                    "terco": "1/3 da maior distancia",
-                    "metade": "1/2 da maior distancia",
-                },
-                selected=BASE_CONFIG.automatic_flow.default_cutoff,
-            ),
-            ui.input_checkbox(
-                "suggested_classes",
-                "Usar numero de classes sugerido",
-                value=BASE_CONFIG.automatic_flow.use_suggested_classes,
+                "Referencia para a distancia maxima",
+                CUTOFF_CHOICES,
+                selected=_selected_cutoff(BASE_CONFIG.automatic_flow.default_cutoff),
             ),
             ui.panel_conditional(
-                "!input.suggested_classes",
+                "input.cutoff_method === 'manual'",
                 ui.input_numeric(
-                    "class_count",
-                    "Numero de classes",
-                    BASE_CONFIG.variogram_classes,
-                    min=5,
-                    max=BASE_CONFIG.automatic_flow.class_limit,
+                    "manual_max_distance",
+                    "Valor manual da distancia maxima (m)",
+                    BASE_CONFIG.variogram_max_distance_m or 1000,
+                    min=1,
+                    step=100,
+                    update_on="blur",
                 ),
+            ),
+            ui.input_numeric(
+                "lag_size",
+                "Passo (metros)",
+                BASE_CONFIG.variogram_step_m or 1000,
+                min=1,
+                step=100,
+                update_on="blur",
             ),
             ui.input_checkbox_group(
                 "models",
@@ -277,12 +369,23 @@ def _configuration_page() -> Any:
                     class_="control-section",
                 ),
                 _advanced_controls(),
+                ui.output_ui("variogram_test_control"),
                 ui.output_ui("run_control"),
                 ui.output_ui("execution_progress"),
                 class_="control-panel reveal reveal-2",
             ),
             ui.tags.main(
                 ui.output_ui("readiness"),
+                ui.div(
+                    ui.div(
+                        ui.span("VALIDACAO PREVIA", class_="card-kicker"),
+                        ui.h2("Teste do semivariograma"),
+                        ui.p("Resultado visual e parametros antes de enviar para a fila."),
+                        class_="card-heading",
+                    ),
+                    ui.output_ui("variogram_test_result"),
+                    class_="content-card variogram-preview-card",
+                ),
                 ui.div(
                     ui.div(
                         ui.span("PRE-ANALISE", class_="card-kicker"),
@@ -398,6 +501,8 @@ app_ui = ui.page_navbar(
     ui.head_content(
         ui.tags.meta(name="viewport", content="width=device-width, initial-scale=1"),
         ui.include_css(APP_ROOT / "www" / "styles.css", method="inline"),
+        _queue_scroll_script(),
+        _landing_flow_script(),
     ),
     ui.nav_panel("Inicio", _landing_page(), value="home"),
     ui.nav_panel("Configurar", _configuration_page(), value="configure"),

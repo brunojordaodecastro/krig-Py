@@ -10,7 +10,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_bool_dtype, is_numeric_dtype
-from scipy.spatial import cKDTree
+from scipy.spatial.distance import pdist
 from shapely.geometry import MultiPoint
 
 from krigagem.geostat.fitting import ExperimentalVariogram
@@ -306,12 +306,23 @@ def define_cutoff(
         or maximum_distance_m <= 0
     ):
         raise ValueError("A distancia maxima deve ser um numero positivo.")
-    if method not in {"terco", "metade", "manual"}:
+    denominators = {
+        "metade": 2,
+        "terco": 3,
+        "1/2": 2,
+        "1/3": 3,
+        "1/4": 4,
+        "1/5": 5,
+        "1/6": 6,
+        "1/7": 7,
+        "1/8": 8,
+        "1/9": 9,
+        "1/10": 10,
+    }
+    if method not in {*denominators, "manual"}:
         raise ValueError("Metodo de cutoff invalido.")
-    if method == "terco":
-        return float(maximum_distance_m) / 3
-    if method == "metade":
-        return float(maximum_distance_m) / 2
+    if method in denominators:
+        return float(maximum_distance_m) / denominators[method]
     if (
         isinstance(manual_value, bool)
         or not isinstance(manual_value, Real)
@@ -347,8 +358,8 @@ def _timestamp(value: datetime | str | None) -> str:
 
 def calculate_experimental_variogram(
     prepared: PreparedVariogramPoints,
-    cutoff: float,
-    number_classes: int,
+    lag_size: float,
+    max_distance: float,
     original_variable: str,
     used_column: str,
     transformation: str = "original",
@@ -362,26 +373,47 @@ def calculate_experimental_variogram(
             "Sao necessarios pelo menos 5 pontos com geometria, coordenadas e valores "
             "validos para calcular o semivariograma."
         )
-    width = calculate_class_width(cutoff, number_classes)
+    if isinstance(lag_size, bool) or not isinstance(lag_size, Real):
+        raise ValueError("O passo deve ser um numero positivo.")
+    if isinstance(max_distance, bool) or not isinstance(max_distance, Real):
+        raise ValueError("A distancia maxima deve ser um numero positivo.")
+    width = float(lag_size)
+    cutoff = float(max_distance)
+    if not np.isfinite(width) or width <= 0:
+        raise ValueError("O passo deve ser um numero positivo.")
+    if not np.isfinite(cutoff) or cutoff <= 0:
+        raise ValueError("A distancia maxima deve ser um numero positivo.")
+    class_ratio = cutoff / width
+    rounded_ratio = round(class_ratio)
+    number_classes = int(
+        rounded_ratio
+        if np.isclose(class_ratio, rounded_ratio, rtol=1e-12, atol=1e-12)
+        else class_ratio
+    )
+    if number_classes < 1:
+        raise ValueError("O passo deve ser menor ou igual a distancia maxima.")
+    if number_classes > 1000:
+        raise ValueError("O passo gera mais de 1000 classes; aumente o passo.")
+
+    edges = np.arange(number_classes, dtype=np.float64) * width
+    edges = np.append(edges, cutoff)
     coordinates = prepared.coordinates
     values = prepared.points[".valor_variograma"].to_numpy(dtype=np.float64)
-    pairs = cKDTree(coordinates).query_pairs(float(cutoff), p=2, eps=0, output_type="ndarray")
-    pairs = np.asarray(pairs, dtype=np.int64).reshape(-1, 2)
-    if len(pairs) == 0:
+    distances = pdist(coordinates, metric="euclidean")
+    value_differences = pdist(values[:, None], metric="euclidean")
+    semivariances = 0.5 * np.square(value_differences)
+    valid_pairs = (
+        np.isfinite(distances)
+        & np.isfinite(semivariances)
+        & (distances > 0)
+        & (distances <= cutoff)
+    )
+    distances = distances[valid_pairs]
+    semivariances = semivariances[valid_pairs]
+    if len(distances) == 0:
         raise ValueError("Nenhum par de pontos foi encontrado dentro do cutoff selecionado.")
-    order = np.lexsort((pairs[:, 1], pairs[:, 0]))
-    pairs = pairs[order]
-    differences = coordinates[pairs[:, 0]] - coordinates[pairs[:, 1]]
-    distances = np.sqrt(np.einsum("ij,ij->i", differences, differences))
-    within_cutoff = distances <= float(cutoff)
-    pairs = pairs[within_cutoff]
-    distances = distances[within_cutoff]
-    if len(pairs) == 0:
-        raise ValueError("Nenhum par de pontos foi encontrado dentro do cutoff selecionado.")
-    semivariances = 0.5 * (values[pairs[:, 0]] - values[pairs[:, 1]]) ** 2
-    bin_numbers = np.maximum(1, np.ceil(distances / width).astype(np.int64))
-    bin_numbers = np.minimum(int(number_classes), bin_numbers)
-    bin_indices = bin_numbers - 1
+
+    bin_indices = np.digitize(distances, edges[1:-1], right=False)
     counts = np.bincount(bin_indices, minlength=int(number_classes))
     distance_sums = np.bincount(bin_indices, weights=distances, minlength=int(number_classes))
     semivariance_sums = np.bincount(
@@ -392,15 +424,10 @@ def calculate_experimental_variogram(
     occupied = np.flatnonzero(counts > 0)
     mean_distances = distance_sums[occupied] / counts[occupied]
     mean_semivariances = semivariance_sums[occupied] / counts[occupied]
-    reported_classes = np.clip(
-        np.ceil(mean_distances / width).astype(np.int64),
-        1,
-        int(number_classes),
-    )
     timestamp = _timestamp(executed_at)
     return pd.DataFrame(
         {
-            "classe": reported_classes,
+            "classe": occupied + 1,
             "distancia_media_m": mean_distances,
             "semivariancia": mean_semivariances,
             "numero_pares": counts[occupied].astype(np.int64),
@@ -408,7 +435,7 @@ def calculate_experimental_variogram(
             "coluna_utilizada": used_column,
             "transformacao": transformation,
             "escala": scale,
-            "cutoff_m": float(cutoff),
+            "cutoff_m": cutoff,
             "largura_classe_m": width,
             "numero_classes": int(number_classes),
             "executado_em": timestamp,

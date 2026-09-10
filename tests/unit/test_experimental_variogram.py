@@ -59,42 +59,45 @@ def test_distance_and_class_helpers_match_current_rules() -> None:
     assert suggest_variogram_classes(9000, 10).suggested_class_count == 150
     assert suggest_variogram_classes(90000, 10).suggested_class_count == 1000
     assert define_cutoff(900, "terco") == 300
+    assert define_cutoff(900, "1/3") == 300
     assert define_cutoff(900, "metade") == 450
+    assert define_cutoff(900, "1/4") == 225
+    assert define_cutoff(900, "1/10") == 90
     assert define_cutoff(900, "manual", 400) == 400
     assert calculate_class_width(900, 15) == 60
 
 
-def test_experimental_bins_include_zero_and_upper_bound_like_gstat() -> None:
+def test_experimental_bins_exclude_zero_and_include_upper_bound() -> None:
     prepared = prepare_variogram_points(_duplicated_line(), "valor")
 
     result = calculate_experimental_variogram(
         prepared,
-        cutoff=10,
-        number_classes=5,
+        lag_size=2,
+        max_distance=10,
         original_variable="valor",
         used_column="valor",
         executed_at="2026-08-13 12:00:00",
     )
 
-    assert result["classe"].tolist() == [1, 2, 3, 4, 5]
-    assert result["numero_pares"].tolist() == [7, 5, 4, 3, 2]
-    np.testing.assert_allclose(result["distancia_media_m"], [12 / 7, 4, 6, 8, 10], rtol=0, atol=1e-14)
+    assert result["classe"].tolist() == [2, 3, 4, 5]
+    assert result["numero_pares"].tolist() == [6, 5, 4, 5]
+    np.testing.assert_allclose(result["distancia_media_m"], [2, 4, 6, 8.8], rtol=0, atol=1e-14)
     np.testing.assert_allclose(
         result["semivariancia"],
-        [24.7142857142857, 51.6, 93.5, 144.666666666667, 212.5],
+        [20.5, 51.6, 93.5, 171.8],
         rtol=0,
         atol=5e-13,
     )
     fitting = to_fitting_variogram(result)
-    assert fitting.pair_counts.tolist() == [7, 5, 4, 3, 2]
+    assert fitting.pair_counts.tolist() == [6, 5, 4, 5]
 
 
 def test_variogram_alerts_and_identifier_assessment_are_auditable() -> None:
     prepared = prepare_variogram_points(_duplicated_line(), "valor")
     variogram = calculate_experimental_variogram(
         prepared,
+        2,
         10,
-        5,
         "id_amostra",
         "valor",
         executed_at="2026-08-13 12:00:00",
@@ -131,3 +134,20 @@ def test_variogram_rejects_nonpoint_constant_and_invalid_parameters() -> None:
     with pytest.raises(ValueError, match="maior que a distancia maxima"):
         define_cutoff(100, "manual", 101)
 
+
+def test_manual_bins_use_floor_class_count_drop_empty_bins_and_zero_distance_pairs() -> None:
+    prepared = prepare_variogram_points(_duplicated_line(), "valor")
+
+    result = calculate_experimental_variogram(
+        prepared,
+        lag_size=3,
+        max_distance=10,
+        original_variable="valor",
+        used_column="valor",
+        executed_at="2026-08-13 12:00:00",
+    )
+
+    assert result["numero_classes"].unique().tolist() == [3]
+    assert result["classe"].tolist() == [1, 2, 3]
+    assert result["numero_pares"].sum() == 20
+    assert result["distancia_media_m"].max() <= 10

@@ -469,25 +469,40 @@ def run_automatic_flow(
         )
         maximum = maximum_distance(points.coordinates)
         minimum = minimum_positive_distance(points.coordinates)
-        cutoff = define_cutoff(maximum, configuration.automatic_flow.default_cutoff)
+        cutoff = (
+            float(configuration.variogram_max_distance_m)
+            if configuration.variogram_max_distance_m is not None
+            else define_cutoff(maximum, configuration.automatic_flow.default_cutoff)
+        )
         suggestion = suggest_variogram_classes(
             maximum,
             minimum,
             minimum_classes=5,
             maximum_classes=configuration.automatic_flow.class_limit,
         )
-        class_count = (
-            suggestion.suggested_class_count
-            if configuration.automatic_flow.use_suggested_classes
-            else configuration.variogram_classes
-        )
+        if configuration.variogram_step_m is not None:
+            lag_size = float(configuration.variogram_step_m)
+            class_ratio = cutoff / lag_size
+            rounded_ratio = round(class_ratio)
+            class_count = int(
+                rounded_ratio
+                if np.isclose(class_ratio, rounded_ratio, rtol=1e-12, atol=1e-12)
+                else class_ratio
+            )
+        else:
+            class_count = (
+                suggestion.suggested_class_count
+                if configuration.automatic_flow.use_suggested_classes
+                else configuration.variogram_classes
+            )
+            lag_size = cutoff / class_count
         scale = "escala original" if transformation is Transformation.ORIGINAL else (
             "logaritmica" if transformation is Transformation.LOG else "log1p"
         )
         variogram = calculate_experimental_variogram(
             points,
+            lag_size,
             cutoff,
-            class_count,
             flow_input.variable,
             "valor_modelo",
             transformation.value,

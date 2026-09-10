@@ -37,6 +37,19 @@ class LabEngineResult:
     manifest_path: Path
 
 
+@dataclass(frozen=True, slots=True)
+class SemivariogramPreviewResult:
+    target_crs: str
+    model_field: str
+    transformation: Transformation
+    modeling_records: int
+    strong_outliers: int
+    removed_outliers: int
+    cutoff_method: str
+    cutoff_value: str | float
+    variogram: dict[str, Any]
+
+
 def _pipeline_root() -> Path:
     return Path(__file__).resolve().parents[3] / "external" / "pipeline_krigagem"
 
@@ -230,6 +243,62 @@ def _model_names(models: tuple[VariogramModel, ...]) -> list[str]:
     return [mapping[model] for model in models]
 
 
+def _cutoff_options() -> dict[str, str | float]:
+    return {
+        "auto": "auto",
+        "metade": 1 / 2,
+        "terco": 1 / 3,
+        "1/2": 1 / 2,
+        "1/3": 1 / 3,
+        "1/4": 1 / 4,
+        "1/5": 1 / 5,
+        "1/6": 1 / 6,
+        "1/7": 1 / 7,
+        "1/8": 1 / 8,
+        "1/9": 1 / 9,
+        "1/10": 1 / 10,
+    }
+
+
+def _resolve_cutoff_setting(cutoff_method: str) -> str | float:
+    options = _cutoff_options()
+    if cutoff_method not in options:
+        raise ValueError(f"Cutoff de semivariograma nao suportado: {cutoff_method}")
+    return options[cutoff_method]
+
+
+def _resolve_lag_step(app_config: AppConfig) -> float | None:
+    step = app_config.variogram_step_m
+    if step is None:
+        return None
+    value = float(step)
+    if not np.isfinite(value) or value <= 0:
+        raise ValueError("O tamanho do passo do semivariograma deve ser positivo.")
+    return value
+
+
+def _resolve_variogram_maxlag(app_config: AppConfig) -> str | float:
+    manual = app_config.variogram_max_distance_m
+    if manual is not None:
+        value = float(manual)
+        if not np.isfinite(value) or value <= 0:
+            raise ValueError("A distancia maxima do semivariograma deve ser positiva.")
+        return value
+    return _resolve_cutoff_setting(app_config.automatic_flow.default_cutoff)
+
+
+def suggest_semivariogram_controls(samples: gpd.GeoDataFrame) -> tuple[float, float]:
+    if samples.empty or samples.crs is None:
+        raise ValueError("A camada de amostras deve possuir registros e CRS definido.")
+    metric_points = _centroid_points(samples, _metric_crs(samples))
+    min_x, min_y, max_x, max_y = metric_points.total_bounds
+    diagonal = float(np.hypot(max_x - min_x, max_y - min_y))
+    if not np.isfinite(diagonal) or diagonal <= 0:
+        raise ValueError("Nao foi possivel calcular a diagonal da area das amostras.")
+    max_distance = diagonal / 3.0
+    return max_distance / 15.0, max_distance
+
+
 def _inverse_prediction(source: Path, destination: Path, transformation: Transformation) -> Path:
     raster = read_raster(source)
     if transformation is Transformation.LOG:
@@ -243,6 +312,58 @@ def _inverse_prediction(source: Path, destination: Path, transformation: Transfo
     if np.any(np.isfinite(raster.data) & ~np.isfinite(values)):
         raise ValueError("O retorno a escala original produziu valores fora do limite numerico.")
     return write_geotiff_atomic(raster.with_data(values, "krigagem_escala_original"), destination)
+
+
+def preview_semivariogram(
+    samples: gpd.GeoDataFrame,
+    variable: str,
+    app_config: AppConfig,
+    *,
+    transformation: Transformation,
+) -> SemivariogramPreviewResult:
+    _ensure_pipeline_importable()
+    from kriging_pipeline.variogram import fit_variogram
+
+    if samples.empty or samples.crs is None:
+        raise ValueError("A camada de amostras deve possuir registros e CRS definido.")
+
+    target_crs = _metric_crs(samples)
+    points = _centroid_points(samples, target_crs)
+    prepared, model_field = _prepare_values(points, variable, transformation)
+    diagnostics = _detect_local_outliers(prepared, variable, model_field)
+    modeling = _select_modeling_points(
+        diagnostics,
+        app_config.remove_outliers_automatically,
+    )
+    if len(modeling) < 30:
+        raise ValueError(f"Amostras insuficientes apos o preparo: {len(modeling)}. Minimo: 30.")
+
+    coordinates = np.column_stack((modeling.geometry.x, modeling.geometry.y))
+    values = modeling[model_field].to_numpy(dtype=float)
+    cutoff_method = app_config.automatic_flow.default_cutoff
+    cutoff_value = _resolve_variogram_maxlag(app_config)
+    lag_step = _resolve_lag_step(app_config)
+    variogram = fit_variogram(
+        coordinates=coordinates,
+        values=values,
+        n_lags=min(max(int(app_config.variogram_classes), 3), 60),
+        maxlag=cutoff_value,
+        candidate_models=_model_names(app_config.automatic_flow.models),
+        lag_step_m=lag_step,
+        target_nugget_sill_ratio=0.15,
+        target_nugget_sill_penalty_weight=1.0,
+    )
+    return SemivariogramPreviewResult(
+        target_crs=target_crs,
+        model_field=model_field,
+        transformation=transformation,
+        modeling_records=int(len(modeling)),
+        strong_outliers=int(diagnostics["outlier_local_forte"].sum()),
+        removed_outliers=int(len(diagnostics) - len(modeling)),
+        cutoff_method=cutoff_method,
+        cutoff_value=cutoff_value,
+        variogram=variogram,
+    )
 
 
 def run_lab_engine(
@@ -325,14 +446,9 @@ def run_lab_engine(
             0.95,
         )
 
-    cutoff_by_method: dict[str, str | float] = {
-        "auto": "auto",
-        "terco": 1 / 3,
-        "metade": 1 / 2,
-    }
     cutoff_method = app_config.automatic_flow.default_cutoff
-    if cutoff_method not in cutoff_by_method:
-        raise ValueError(f"Cutoff de semivariograma nao suportado: {cutoff_method}")
+    cutoff_value = _resolve_variogram_maxlag(app_config)
+    lag_step = _resolve_lag_step(app_config)
     override = {
         "preprocessing": {
             "target_crs": target_crs,
@@ -353,13 +469,11 @@ def run_lab_engine(
         },
         "variogram": {
             "n_lags": min(max(int(app_config.variogram_classes), 3), 60),
-            "maxlag": cutoff_by_method[cutoff_method],
+            "maxlag": cutoff_value,
+            "lag_step_m": lag_step,
             "max_points_for_fit": 3000,
             "target_nugget_sill_ratio": 0.15,
             "target_nugget_sill_penalty_weight": 1.0,
-            "nugget_sill_ratio_min": 0.10,
-            "nugget_sill_ratio_max": 0.15,
-            "nugget_sill_bounds_penalty_weight": 25.0,
             "candidate_models": _model_names(app_config.automatic_flow.models),
         },
         "cross_validation": {
@@ -371,7 +485,7 @@ def run_lab_engine(
             "max_points": int(app_config.cross_validation.nmax),
             "max_distance": app_config.cross_validation.max_distance,
             "minimum_coverage_pct": float(app_config.automatic_flow.minimum_model_coverage),
-            "select_model": False,
+            "select_model": True,
         },
         "kriging": {
             "mode": "ordinary",

@@ -32,6 +32,7 @@ diagnostics:
 variogram:
   n_lags: 12
   maxlag: auto
+  lag_step_m: null
   estimator: matheron
   use_nugget: true
   max_points_for_fit: 3000
